@@ -68,6 +68,9 @@ docker run --rm -v "$PWD/prometheus:/etc/prometheus:ro" \
 docker run --rm -v "$PWD/prometheus:/etc/prometheus:ro" \
   -w /etc/prometheus --entrypoint promtool \
   prom/prometheus:v3.15.1 test rules runtime-slo-rules.test.yml
+docker run --rm -v "$PWD/prometheus:/etc/prometheus:ro" \
+  -w /etc/prometheus --entrypoint promtool \
+  prom/prometheus:v3.15.1 test rules agent-rules.test.yml
 ```
 
 Rule loading is not the alert acceptance gate. Before production use, trigger

@@ -1,0 +1,124 @@
+rule_files:
+  - agent-rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'domainry_owner_capacity_utilization_ratio{owner="agent",key="workspace_queue",instance="runtime:8083",job="domainry-targets"}'
+        values: '0.96x10'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: DomainryAgentWorkspaceQueueCritical
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryAgentWorkspaceQueueCritical
+              instance: runtime:8083
+              job: domainry-targets
+              key: workspace_queue
+              owner: agent
+              severity: critical
+            exp_annotations:
+              summary: Agent workspace queue is nearly full
+              description: The hottest workspace has less than 5% queue headroom and new conversations may be rejected.
+              runbook_url: docs/runbooks/agent-capacity.md#workspace-admission
+              dashboard_url: /monitor/capacity?owner=agent&key=workspace_queue
+
+  - interval: 1m
+    input_series:
+      - series: 'domainry_owner_capacity_current{owner="agent",key="worker_slots",unit="workers",instance="runtime:8083",job="domainry-targets"}'
+        values: '4x10'
+      - series: 'domainry_owner_capacity_limit{owner="agent",key="worker_slots",unit="workers",instance="runtime:8083",job="domainry-targets"}'
+        values: '4x10'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: DomainryAgentWorkerSlotsExhausted
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryAgentWorkerSlotsExhausted
+              instance: runtime:8083
+              job: domainry-targets
+              key: worker_slots
+              owner: agent
+              severity: critical
+              unit: workers
+            exp_annotations:
+              summary: All Agent worker slots are occupied
+              description: Current leased Agent work has reached the number of started worker slots. Compare queue age before changing concurrency.
+              runbook_url: docs/runbooks/agent-capacity.md#worker-slots
+              dashboard_url: /monitor/capacity?owner=agent&key=worker_slots
+
+  - interval: 1m
+    input_series:
+      - series: 'domainry_owner_queue_depth{owner="agent",key="task",instance="runtime:8083",job="domainry-targets"}'
+        values: '7x12'
+      - series: 'domainry_owner_queue_oldest_age_seconds{owner="agent",key="task",instance="runtime:8083",job="domainry-targets"}'
+        values: '480x12'
+      - series: 'domainry_owner_queue_arrival_rate{owner="agent",key="task",instance="runtime:8083",job="domainry-targets"}'
+        values: '0.2x12'
+      - series: 'domainry_owner_queue_completion_rate{owner="agent",key="task",instance="runtime:8083",job="domainry-targets"}'
+        values: '0.1x12'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: DomainryAgentTaskQueueStalled
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryAgentTaskQueueStalled
+              instance: runtime:8083
+              job: domainry-targets
+              key: task
+              owner: agent
+              severity: critical
+            exp_annotations:
+              summary: Agent task queue is not draining
+              description: Agent has queued work older than five minutes while completion rate is not exceeding arrival rate.
+              runbook_url: docs/runbooks/agent-capacity.md#task-queue
+              dashboard_url: /monitor/queues?owner=agent&key=task
+
+  - interval: 1m
+    input_series:
+      - series: 'domainry_owner_slo_bad{owner="agent",key="task_completion",instance="runtime:8083",job="domainry-targets"}'
+        values: '2x12'
+      - series: 'domainry_owner_slo_total{owner="agent",key="task_completion",instance="runtime:8083",job="domainry-targets"}'
+        values: '100x12'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: DomainryAgentTaskCompletionSLOBreached
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryAgentTaskCompletionSLOBreached
+              instance: runtime:8083
+              job: domainry-targets
+              key: task_completion
+              owner: agent
+              severity: warning
+            exp_annotations:
+              summary: Agent task completion is below its 99% objective
+              description: More than 1% of at least 20 recent Agent completions are failed, cancelled, rejected, unresolved, or dead-lettered.
+              runbook_url: docs/runbooks/agent-capacity.md#task-completion
+              dashboard_url: /monitor/services?owner=agent
+
+  - interval: 1m
+    input_series:
+      - series: 'domainry_owner_dependency_state{owner="agent",key="model",kind="model",required="true",state="unavailable",instance="runtime:8083",job="domainry-targets"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: DomainryAgentModelUnavailable
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryAgentModelUnavailable
+              instance: runtime:8083
+              job: domainry-targets
+              key: model
+              kind: model
+              owner: agent
+              required: "true"
+              severity: critical
+              state: unavailable
+            exp_annotations:
+              summary: Agent model dependency is unavailable
+              description: Agent is configured to generate replies, but the active model runtime is not ready.
+              runbook_url: docs/runbooks/agent-capacity.md#model-dependency
+              dashboard_url: /monitor/services?owner=agent

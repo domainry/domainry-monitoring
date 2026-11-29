@@ -73,6 +73,44 @@ func TestPrometheusScrapesMonitorThroughItsInternalOpsListener(t *testing.T) {
 	}
 }
 
+func TestMonitorOwnsAgentAlertsAndRunbook(t *testing.T) {
+	_, source, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("resolve architecture test source")
+	}
+	root := filepath.Clean(filepath.Join(filepath.Dir(source), "../.."))
+	rules, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/prometheus/agent-rules.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(rules)
+	for _, required := range []string{
+		"DomainryAgentWorkspaceQueueCritical", "DomainryAgentWorkerSlotsExhausted", "DomainryAgentModelBudgetCritical",
+		"DomainryAgentTaskQueueStalled", "DomainryAgentTaskCompletionSLOBreached", "DomainryAgentModelUnavailable",
+		"docs/runbooks/agent-capacity.md#workspace-admission", "docs/runbooks/agent-capacity.md#task-queue",
+	} {
+		if !strings.Contains(text, required) {
+			t.Fatalf("Agent alert assets are missing %q", required)
+		}
+	}
+	for _, forbidden := range []string{"workspace_id", "user_id", "conversation_id", "run_id", "task_id"} {
+		if strings.Contains(strings.ToLower(text), forbidden) {
+			t.Fatalf("Agent alert rules contain high-cardinality label %q", forbidden)
+		}
+	}
+	prometheus, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/prometheus/prometheus.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	compose, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/docker-compose.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(prometheus), "/etc/prometheus/agent-rules.yml") || !strings.Contains(string(compose), "./prometheus/agent-rules.yml:/etc/prometheus/agent-rules.yml:ro") {
+		t.Fatal("Prometheus does not load the Monitor-owned Agent rules")
+	}
+}
+
 func TestOTelTraceEgressIsFailClosedAndOwnerEvidenceIsInterlinked(t *testing.T) {
 	_, source, _, ok := runtime.Caller(0)
 	if !ok {
