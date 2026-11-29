@@ -29,13 +29,16 @@ type TraceSearch struct {
 }
 
 type TraceSummary struct {
-	TraceID        string      `json:"trace_id"`
-	RootService    string      `json:"root_service"`
-	RootName       string      `json:"root_name"`
-	StartedAt      time.Time   `json:"started_at"`
-	DurationMillis float64     `json:"duration_ms"`
-	Status         TraceStatus `json:"status"`
-	GrafanaURL     string      `json:"grafana_url,omitempty"`
+	TraceID          string      `json:"trace_id"`
+	RootService      string      `json:"root_service"`
+	RootName         string      `json:"root_name"`
+	Owner            string      `json:"owner,omitempty"`
+	Module           string      `json:"module,omitempty"`
+	OwnerExecutionID string      `json:"owner_execution_id,omitempty"`
+	StartedAt        time.Time   `json:"started_at"`
+	DurationMillis   float64     `json:"duration_ms"`
+	Status           TraceStatus `json:"status"`
+	GrafanaURL       string      `json:"grafana_url,omitempty"`
 }
 
 type TraceSearchResult struct {

@@ -93,6 +93,9 @@ export interface TraceSummary {
   trace_id: string
   root_service: string
   root_name: string
+  owner?: string
+  module?: string
+  owner_execution_id?: string
   started_at: string
   duration_ms: number
   status: TraceStatus
@@ -108,6 +111,7 @@ export interface TraceSearchResult {
 export interface TraceFilters {
   window: "15m" | "1h" | "6h" | "24h"
   service: string
+  owner: string
   status: "" | TraceStatus
   min_duration_ms: string
   limit: number

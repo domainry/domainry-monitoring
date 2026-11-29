@@ -76,6 +76,7 @@ export function searchTraces(filters: TraceFilters, signal?: AbortSignal) {
   })
   const fields: Array<[string, string]> = [
     ["service", filters.service],
+    ["owner", filters.owner],
     ["status", filters.status],
     ["min_duration_ms", filters.min_duration_ms],
   ]

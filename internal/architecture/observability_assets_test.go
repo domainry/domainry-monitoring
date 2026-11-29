@@ -72,3 +72,57 @@ func TestPrometheusScrapesMonitorThroughItsInternalOpsListener(t *testing.T) {
 		t.Fatal("Monitor Compose does not configure the fixed internal ops listener")
 	}
 }
+
+func TestOTelTraceEgressIsFailClosedAndOwnerEvidenceIsInterlinked(t *testing.T) {
+	_, source, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("resolve architecture test source")
+	}
+	root := filepath.Clean(filepath.Join(filepath.Dir(source), "../.."))
+	collector, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/otel-collector/collector.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	collectorText := string(collector)
+	for _, required := range []string{
+		"filter/drop-span-events:",
+		"spanevent.name == spanevent.name",
+		`set(status.message, "")`,
+		`set(trace_state, "")`,
+		`set(name, "operation")`,
+		"keep_keys(attributes,",
+		"truncate_all(attributes, 256)",
+		"processors: [memory_limiter, resource/domainry, filter/drop-span-events, transform/sanitize, tail_sampling, batch]",
+	} {
+		if !strings.Contains(collectorText, required) {
+			t.Fatalf("Collector security policy is missing %q", required)
+		}
+	}
+	if strings.Count(collectorText, "error_mode: propagate") < 2 {
+		t.Fatal("Collector sanitize and event-drop policies must fail closed")
+	}
+	for _, forbidden := range []string{
+		"gen_ai.prompt", "gen_ai.completion", "db.statement", "db.query.text", "tool.arguments", "tool.result",
+		"request.body", "response.body", "content_reference", "authorization", "cookie", "api_key", "password",
+	} {
+		if strings.Contains(strings.ToLower(collectorText), forbidden) {
+			t.Fatalf("Collector allowlist contains forbidden raw-content field %q", forbidden)
+		}
+	}
+
+	frontend, err := os.ReadFile(filepath.Join(root, "frontend/src/App.tsx"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	frontendText := string(frontend)
+	for _, required := range []string{
+		`<MonitorLink route="capacity" filters={{ owner: item.owner }}>`,
+		`<MonitorLink route="alerts" filters={{ owner: item.owner }}>`,
+		`<MonitorLink route="traces" filters={{ owner: item.owner, service: item.service }}>`,
+		`<MonitorLink route="services" filters={{ owner: trace.owner }}>`,
+	} {
+		if !strings.Contains(frontendText, required) {
+			t.Fatalf("Owner evidence interlink is missing %q", required)
+		}
+	}
+}

@@ -55,9 +55,11 @@ These references influence information architecture. Domainry's existing visual 
 
 - Monitor shows bounded recent-failure and slow-trace evidence: root operation, service, started time, duration, status, and trace ID.
 - Each row opens a server-generated Grafana Tempo deep link in a new tab with the trace ID and bounded time range.
+- Owner rows link to the same owner's capacity, alert, and bounded Trace evidence; Trace rows link back to the Owner detail filter without carrying raw content in the URL.
 - Grafana owns search, span tree, waterfall, span inspector, service graph, exemplar, and trace-to-logs. Monitor does not duplicate or iframe those surfaces.
 - The Monitor UI never constructs arbitrary TraceQL, PromQL, LogQL, datasource UIDs, or Grafana URL state.
 - Sensitive prompt, SQL, input/output, credential, and token payloads never enter the OTel allowlist and therefore cannot appear in Grafana.
+- Span events are dropped at Collector egress, status messages and trace state are cleared, arbitrary span names are replaced by stable allowlisted operation metadata, and all retained attribute values are bounded.
 
 ## Interaction and state rules
 

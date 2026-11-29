@@ -94,13 +94,33 @@ func (client *Client) Search(ctx context.Context, search monitoring.TraceSearch)
 		if !traceIDPattern.MatchString(strings.ToLower(trace.TraceID)) || startedNano <= 0 || trace.DurationMillis < 0 {
 			continue
 		}
+		owner, module, executionID := searchMetadata(trace)
 		result.Traces = append(result.Traces, monitoring.TraceSummary{
 			TraceID: strings.ToLower(trace.TraceID), RootService: boundedText(trace.RootServiceName, 128), RootName: boundedText(trace.RootTraceName, 256),
+			Owner: owner, Module: module, OwnerExecutionID: executionID,
 			StartedAt: time.Unix(0, startedNano).UTC(), DurationMillis: trace.DurationMillis, Status: searchStatus(trace),
 		})
 	}
 	sort.Slice(result.Traces, func(left, right int) bool { return result.Traces[left].StartedAt.After(result.Traces[right].StartedAt) })
 	return result, nil
+}
+
+func searchMetadata(trace searchTrace) (owner, module, executionID string) {
+	for _, spanSet := range trace.SpanSets {
+		for _, span := range spanSet.Spans {
+			attributes := allowedAttributes(span.Attributes)
+			if owner == "" {
+				owner = boundedText(stringValue(attributes["domainry.owner"]), 128)
+			}
+			if module == "" {
+				module = boundedText(stringValue(attributes["domainry.module"]), 128)
+			}
+			if executionID == "" {
+				executionID = boundedText(stringValue(attributes["domainry.execution_id"]), 128)
+			}
+		}
+	}
+	return owner, module, executionID
 }
 
 func (client *Client) Trace(ctx context.Context, traceID string, start, end time.Time) (monitoring.ExecutionTrace, error) {

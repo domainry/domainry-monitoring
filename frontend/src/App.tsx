@@ -40,9 +40,36 @@ function routeFromPath(pathname: string): RouteKey {
   return routes.some((route) => route.key === segment) ? segment as RouteKey : "overview"
 }
 
-function navigate(route: RouteKey) {
-  window.history.pushState({}, "", route === "overview" ? "/monitor" : `/monitor/${route}`)
+type RouteFilters = Record<string, string | undefined>
+
+function monitorHref(route: RouteKey, filters: RouteFilters = {}) {
+  const pathname = route === "overview" ? "/monitor" : `/monitor/${route}`
+  const query = new URLSearchParams()
+  Object.entries(filters).forEach(([key, value]) => {
+    const bounded = value?.trim()
+    if (bounded) query.set(key, bounded)
+  })
+  const encoded = query.toString()
+  return encoded ? `${pathname}?${encoded}` : pathname
+}
+
+function navigate(route: RouteKey, filters: RouteFilters = {}) {
+  window.history.pushState({}, "", monitorHref(route, filters))
   window.dispatchEvent(new PopStateEvent("popstate"))
+}
+
+function currentQuery(name: string) {
+  return new URLSearchParams(window.location.search).get(name)?.trim() ?? ""
+}
+
+function MonitorLink({ route, filters, children, className }: { route: RouteKey; filters?: RouteFilters; children: ReactNode; className?: string }) {
+  const href = monitorHref(route, filters)
+  return <a href={href} className={className} onClick={(event) => { event.preventDefault(); navigate(route, filters) }}>{children}</a>
+}
+
+function ActiveFilter({ owner, onClear }: { owner: string; onClear: () => void }) {
+  if (!owner) return null
+  return <button className="active-filter" onClick={onClear}><span>Owner</span><strong>{owner}</strong><X /></button>
 }
 
 function AppShell({ route, children, refreshing, onRefresh }: { route: RouteKey; children: ReactNode; refreshing: boolean; onRefresh: () => void }) {
@@ -173,10 +200,15 @@ function CompactCapacity({ diagnosis }: { diagnosis: Diagnosis }) {
 }
 
 function CapacityPage({ state, reload }: { state: ResourceState<{ generated_at: string; diagnoses: Diagnosis[] }>; reload: () => void }) {
-  return <StateSurface state={state} title="容量证据" onRetry={reload}>{(value) => <div className="capacity-page">
-    <section className="capacity-intro surface"><div><span className="section-kicker">BOUNDARY CONTRACT</span><h2>所有容量必须回答“上限是多少、当前到了多少”</h2><p>未知、过期和未配置是三种不同状态；它们都不会被当作 0，也不会显示绿色。</p></div><div className="freshness-stamp"><TimerReset /><span><small>最近生成</small><strong>{formatDateTime(value.generated_at)}</strong></span></div></section>
-    {value.diagnoses.length === 0 ? <EmptyState title="还没有容量边界" description="Runtime 和各 Module 注册 typed Provider 后会按 Owner 收敛到这里。" /> : <div className="capacity-cards">{value.diagnoses.map((item) => <CapacityCard key={`${item.evidence.owner}:${item.evidence.key}`} diagnosis={item} />)}</div>}
-  </div>}</StateSurface>
+  const owner = currentQuery("owner")
+  const key = currentQuery("key")
+  return <StateSurface state={state} title="容量证据" onRetry={reload}>{(value) => {
+    const diagnoses = value.diagnoses.filter((item) => (!owner || item.evidence.owner === owner) && (!key || item.evidence.key === key || item.evidence.key.startsWith(`${key}:`)))
+    return <div className="capacity-page">
+      <section className="capacity-intro surface"><div><span className="section-kicker">BOUNDARY CONTRACT</span><h2>所有容量必须回答“上限是多少、当前到了多少”</h2><p>未知、过期和未配置是三种不同状态；它们都不会被当作 0，也不会显示绿色。</p></div><div className="filter-stack"><ActiveFilter owner={owner} onClear={() => navigate("capacity")} /><div className="freshness-stamp"><TimerReset /><span><small>最近生成</small><strong>{formatDateTime(value.generated_at)}</strong></span></div></div></section>
+      {diagnoses.length === 0 ? <EmptyState title={owner ? `Owner ${owner} 暂无容量边界` : "还没有容量边界"} description={owner ? "Owner 页面互链已生效，但当前查询没有可用容量证据。" : "Runtime 和各 Module 注册 typed Provider 后会按 Owner 收敛到这里。"} action={owner ? <button className="secondary-button" onClick={() => navigate("services", { owner })}>返回 Owner 详情</button> : undefined} /> : <div className="capacity-cards">{diagnoses.map((item) => <CapacityCard key={`${item.evidence.owner}:${item.evidence.key}`} diagnosis={item} />)}</div>}
+    </div>
+  }}</StateSurface>
 }
 
 function capacityIcon(kind: string) {
@@ -202,14 +234,22 @@ function CapacityCard({ diagnosis }: { diagnosis: Diagnosis }) {
 }
 
 function ServicesPage({ state, reload }: { state: ResourceState<OwnerInventory>; reload: () => void }) {
-  return <StateSurface state={state} title="Owner 观测" onRetry={reload}>{(value) => <section className="surface owner-table"><SectionHeader kicker="OWNER REGISTRY" title="观测责任边界" /><div className="table-head"><span>Owner</span><span>容量边界</span><span>最严重状态</span><span>观测完整度</span><span>入口</span></div>{value.items.map((item) => {
-    const signalCount = item.capacity_count + item.queue_count
-    return <div className="table-row" key={`${item.key}:${item.owner}`}><span className="owner-cell"><span className="owner-avatar">{item.owner.slice(0, 2).toUpperCase()}</span><strong>{item.owner}</strong></span><span>{item.capacity_count}</span><span><StatusPill tone={item.severity}>{severityLabel[item.severity]}</StatusPill></span><span className="mono-data">{item.available_count} / {signalCount}</span><button className="text-button" onClick={() => navigate("capacity")}>查看容量 <ChevronRight /></button></div>
-  })}{value.items.length === 0 ? <EmptyState title="还没有 Owner Provider" description="Provider Registry 接入后，这里按 Owner 展示可用性和边界完整度。" /> : null}</section>}</StateSurface>
+  const owner = currentQuery("owner")
+  return <StateSurface state={state} title="Owner 观测" onRetry={reload}>{(value) => {
+    const items = value.items.filter((item) => !owner || item.owner === owner)
+    return <section className="surface owner-table"><SectionHeader kicker="OWNER REGISTRY" title={owner ? `Owner 详情 · ${owner}` : "观测责任边界"} action={<ActiveFilter owner={owner} onClear={() => navigate("services")} />} /><div className="table-head"><span>Owner / Service</span><span>容量 / 队列</span><span>最严重状态</span><span>观测完整度</span><span>证据互链</span></div>{items.map((item) => {
+      const signalCount = item.capacity_count + item.queue_count
+      return <div className="table-row" key={`${item.key}:${item.owner}`}><span className="owner-cell"><span className="owner-avatar">{item.owner.slice(0, 2).toUpperCase()}</span><span><strong>{item.owner}</strong><small>{item.service || item.module || item.key}</small></span></span><span className="mono-data">{item.capacity_count} / {item.queue_count}</span><span><StatusPill tone={item.severity}>{severityLabel[item.severity]}</StatusPill></span><span className="mono-data">{item.available_count} / {signalCount}</span><span className="owner-actions"><MonitorLink route="capacity" filters={{ owner: item.owner }}>容量</MonitorLink><MonitorLink route="alerts" filters={{ owner: item.owner }}>告警</MonitorLink><MonitorLink route="traces" filters={{ owner: item.owner, service: item.service }}>Trace</MonitorLink></span></div>
+    })}{items.length === 0 ? <EmptyState title={owner ? `未找到 Owner ${owner}` : "还没有 Owner Provider"} description={owner ? "该 Owner 尚未通过 Provider Registry 返回观测证据。" : "Provider Registry 接入后，这里按 Owner 展示可用性和边界完整度。"} /> : null}</section>
+  }}</StateSurface>
 }
 
 function AlertsPage({ state, reload }: { state: ResourceState<{ alerts: AlertView[] }>; reload: () => void }) {
-  return <StateSurface state={state} title="告警" onRetry={reload}>{(value) => <section className="surface alerts-page"><SectionHeader kicker="ALERTMANAGER" title={`${value.alerts.length} 条活跃或抑制告警`} />{value.alerts.length === 0 ? <EmptyState title="当前没有告警" description="这代表规则没有 firing；不代表缺测目标健康，请同时检查采集链路。" /> : <AlertList alerts={value.alerts} expanded />}</section>}</StateSurface>
+  const owner = currentQuery("owner")
+  return <StateSurface state={state} title="告警" onRetry={reload}>{(value) => {
+    const alerts = value.alerts.filter((alert) => !owner || alert.owner === owner)
+    return <section className="surface alerts-page"><SectionHeader kicker="ALERTMANAGER" title={`${alerts.length} 条活跃或抑制告警`} action={<ActiveFilter owner={owner} onClear={() => navigate("alerts")} />}/>{alerts.length === 0 ? <EmptyState title={owner ? `Owner ${owner} 当前没有告警` : "当前没有告警"} description="这代表规则没有 firing；不代表缺测目标健康，请同时检查采集链路。" action={owner ? <button className="secondary-button" onClick={() => navigate("services", { owner })}>返回 Owner 详情</button> : undefined} /> : <AlertList alerts={alerts} expanded />}</section>
+  }}</StateSurface>
 }
 
 function AlertList({ alerts, expanded = false }: { alerts: AlertView[]; expanded?: boolean }) {
@@ -218,11 +258,13 @@ function AlertList({ alerts, expanded = false }: { alerts: AlertView[]; expanded
   </article>)}</div>
 }
 
-const initialFilters: TraceFilters = { window: "1h", service: "", status: "", min_duration_ms: "", limit: 50 }
+function initialTraceFilters(): TraceFilters {
+  return { window: "1h", service: currentQuery("service"), owner: currentQuery("owner"), status: "", min_duration_ms: "", limit: 50 }
+}
 
 function TracesPage() {
-  const [draft, setDraft] = useState<TraceFilters>(initialFilters)
-  const [filters, setFilters] = useState<TraceFilters>(initialFilters)
+  const [draft, setDraft] = useState<TraceFilters>(initialTraceFilters)
+  const [filters, setFilters] = useState<TraceFilters>(initialTraceFilters)
   const loader = useCallback((signal: AbortSignal) => searchTraces(filters, signal), [filters])
   const { state, reload } = useResource(loader, [filters])
   return <div className="trace-page">
@@ -230,6 +272,7 @@ function TracesPage() {
     <form className="trace-filter surface" onSubmit={(event) => { event.preventDefault(); setFilters({ ...draft }) }}>
       <label><span>时间范围</span><select value={draft.window} onChange={(event) => setDraft({ ...draft, window: event.target.value as TraceFilters["window"] })}><option value="15m">最近 15 分钟</option><option value="1h">最近 1 小时</option><option value="6h">最近 6 小时</option><option value="24h">最近 24 小时</option></select></label>
       <label><span>服务</span><input value={draft.service} onChange={(event) => setDraft({ ...draft, service: event.target.value })} placeholder="domainry-runtime" /></label>
+      <label><span>Owner</span><input value={draft.owner} onChange={(event) => setDraft({ ...draft, owner: event.target.value })} placeholder="runtime / agent" /></label>
       <label><span>状态</span><select value={draft.status} onChange={(event) => setDraft({ ...draft, status: event.target.value as TraceFilters["status"] })}><option value="">全部状态</option><option value="error">失败</option><option value="ok">成功</option><option value="unknown">未知</option></select></label>
       <label><span>最小耗时</span><input inputMode="numeric" value={draft.min_duration_ms} onChange={(event) => setDraft({ ...draft, min_duration_ms: event.target.value })} placeholder="例如 500 ms" /></label>
       <button className="primary-button" type="submit"><Search />查询证据</button>
@@ -257,9 +300,9 @@ function TraceRow({ trace }: { trace: TraceSummary }) {
       setOpening(false)
     }
   }
-  return <button className="trace-row" onClick={() => void openTrace()} disabled={opening}>
-    <span><StatusPill tone={toneForStatus(trace.status)}>{traceStatusLabel[trace.status]}</StatusPill></span><span className="trace-operation"><strong>{trace.root_name || "unnamed operation"}</strong><small>{trace.root_service || "unknown service"}</small></span><code>{trace.trace_id.slice(0, 12)}</code><span className="mono-data">{formatDuration(trace.duration_ms)}</span><time>{formatDateTime(trace.started_at)}</time><ExternalLink />
-  </button>
+  return <div className="trace-row">
+    <span><StatusPill tone={toneForStatus(trace.status)}>{traceStatusLabel[trace.status]}</StatusPill></span><span className="trace-operation"><strong>{trace.root_name || "unnamed operation"}</strong><small>{trace.root_service || "unknown service"}{trace.owner ? ` · ${trace.owner}` : ""}{trace.owner_execution_id ? ` · ${trace.owner_execution_id}` : ""}</small></span><code>{trace.trace_id.slice(0, 12)}</code><span className="mono-data">{formatDuration(trace.duration_ms)}</span><time>{formatDateTime(trace.started_at)}</time><span className="trace-actions">{trace.owner ? <MonitorLink route="services" filters={{ owner: trace.owner }}>Owner</MonitorLink> : null}<button className="trace-open" onClick={() => void openTrace()} disabled={opening} aria-label="在 Grafana 打开 Trace"><ExternalLink /></button></span>
+  </div>
 }
 
 function PipelinePage({ state, reload }: { state: ResourceState<PipelineSnapshot>; reload: () => void }) {
@@ -286,9 +329,10 @@ function capacityStatusLabel(diagnosis: Diagnosis) {
 }
 
 export default function App() {
-  const [route, setRoute] = useState<RouteKey>(() => routeFromPath(window.location.pathname))
+  const [locationKey, setLocationKey] = useState(() => window.location.pathname + window.location.search)
+  const route = routeFromPath(window.location.pathname)
   useEffect(() => {
-    const update = () => setRoute(routeFromPath(window.location.pathname))
+    const update = () => setLocationKey(window.location.pathname + window.location.search)
     window.addEventListener("popstate", update)
     return () => window.removeEventListener("popstate", update)
   }, [])
@@ -314,7 +358,7 @@ export default function App() {
     {route === "capacity" ? <CapacityPage {...capacity} /> : null}
     {route === "services" ? <ServicesPage {...services} /> : null}
     {route === "alerts" ? <AlertsPage {...alerts} /> : null}
-    {route === "traces" ? <TracesPage /> : null}
+    {route === "traces" ? <TracesPage key={locationKey} /> : null}
     {route === "pipeline" ? <PipelinePage {...pipeline} /> : null}
   </AppShell>
 }

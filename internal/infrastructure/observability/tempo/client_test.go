@@ -22,7 +22,15 @@ func TestSearchCompilesBoundedFiltersAndProjectsStableSummaries(t *testing.T) {
 			"traces": []map[string]any{{
 				"traceID": testTraceID, "rootServiceName": "domainry-runtime", "rootTraceName": "POST /agent/runs",
 				"startTimeUnixNano": "1795946400000000000", "durationMs": 812.5,
-				"spanSets": []map[string]any{{"spans": []map[string]string{{"status": "STATUS_CODE_ERROR"}}}},
+				"spanSets": []map[string]any{{"spans": []map[string]any{{
+					"status": "STATUS_CODE_ERROR",
+					"attributes": []map[string]any{
+						{"key": "domainry.owner", "value": map[string]string{"stringValue": "agent"}},
+						{"key": "domainry.module", "value": map[string]string{"stringValue": "agent"}},
+						{"key": "domainry.execution_id", "value": map[string]string{"stringValue": "execution-42"}},
+						{"key": "gen_ai.prompt", "value": map[string]string{"stringValue": "customer secret"}},
+					},
+				}}}},
 			}},
 			"metrics": map[string]any{"inspectedTraces": 120, "inspectedBytes": "4096"},
 		})
@@ -49,6 +57,10 @@ func TestSearchCompilesBoundedFiltersAndProjectsStableSummaries(t *testing.T) {
 	}
 	if query.Get("limit") != "50" || len(result.Traces) != 1 || result.Traces[0].Status != monitoring.TraceStatusError || result.InspectedBytes != 4096 || result.InspectedTrace != 120 {
 		t.Fatalf("query=%v result=%#v", query, result)
+	}
+	trace := result.Traces[0]
+	if trace.Owner != "agent" || trace.Module != "agent" || trace.OwnerExecutionID != "execution-42" || strings.Contains(strings.Join([]string{trace.Owner, trace.Module, trace.OwnerExecutionID}, " "), "secret") {
+		t.Fatalf("unsafe or incomplete trace metadata=%#v", trace)
 	}
 }
 

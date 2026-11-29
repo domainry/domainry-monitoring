@@ -17,14 +17,27 @@ processors:
     attributes:
       - {key: deployment.environment.name, value: local, action: upsert}
   transform/sanitize:
-    error_mode: ignore
+    error_mode: propagate
     trace_statements:
       - context: resource
         statements:
           - keep_keys(attributes, ["service.name", "service.namespace", "service.version", "service.instance.id", "deployment.environment.name", "telemetry.sdk.name", "telemetry.sdk.language", "telemetry.sdk.version", "container.id", "host.name"])
       - context: span
         statements:
-          - keep_keys(attributes, ["http.request.method", "http.route", "http.response.status_code", "server.address", "server.port", "url.scheme", "network.protocol.name", "network.protocol.version", "rpc.system", "rpc.service", "rpc.method", "rpc.grpc.status_code", "db.system.name", "db.namespace", "db.operation.name", "db.response.status_code", "messaging.system", "messaging.destination.name", "messaging.operation.type", "error.type", "exception.type", "domainry.owner", "domainry.module", "domainry.operation.key", "domainry.operation.kind", "domainry.span.kind", "domainry.outcome", "domainry.execution_id", "domainry.error.code", "domainry.error.kind", "domainry.attempt", "domainry.queue.wait_ms", "domainry.tool.name", "gen_ai.system", "gen_ai.operation.name", "gen_ai.request.model", "gen_ai.response.model", "gen_ai.usage.input_tokens", "gen_ai.usage.output_tokens", "domainry.gen_ai.first_token_ms", "domainry.gen_ai.cost"])
+          - set(status.message, "")
+          - set(trace_state, "")
+          - set(name, "operation")
+          - set(name, attributes["domainry.operation.key"]) where attributes["domainry.operation.key"] != nil and IsMatch(attributes["domainry.operation.key"], "^[A-Za-z0-9_.:/{}-]{1,128}$")
+          - set(name, attributes["http.route"]) where attributes["http.route"] != nil and IsMatch(attributes["http.route"], "^[A-Za-z0-9_.:/{}-]{1,128}$")
+          - set(name, attributes["rpc.method"]) where attributes["rpc.method"] != nil and IsMatch(attributes["rpc.method"], "^[A-Za-z0-9_.:/{}-]{1,128}$")
+          - set(name, attributes["db.operation.name"]) where attributes["db.operation.name"] != nil and IsMatch(attributes["db.operation.name"], "^[A-Za-z0-9_.:/{}-]{1,128}$")
+          - set(name, attributes["messaging.operation.type"]) where attributes["messaging.operation.type"] != nil and IsMatch(attributes["messaging.operation.type"], "^[A-Za-z0-9_.:/{}-]{1,128}$")
+          - keep_keys(attributes, ["http.request.method", "http.route", "http.response.status_code", "server.address", "server.port", "url.scheme", "network.protocol.name", "network.protocol.version", "rpc.system", "rpc.service", "rpc.method", "rpc.grpc.status_code", "db.system.name", "db.namespace", "db.operation.name", "db.response.status_code", "messaging.system", "messaging.destination.name", "messaging.operation.type", "error.type", "exception.type", "domainry.owner", "domainry.module", "domainry.operation.key", "domainry.operation.kind", "domainry.span.kind", "domainry.outcome", "domainry.execution_id", "domainry.error.code", "domainry.error.kind", "domainry.attempt", "domainry.queue.wait_ms", "domainry.tool.name", "domainry.finish_reason", "domainry.evaluation.summary", "gen_ai.system", "gen_ai.operation.name", "gen_ai.request.model", "gen_ai.response.model", "gen_ai.usage.input_tokens", "gen_ai.usage.output_tokens", "gen_ai.usage.total_tokens", "gen_ai.usage.cost_usd", "domainry.gen_ai.first_token_ms", "domainry.gen_ai.cost"])
+          - truncate_all(attributes, 256)
+  filter/drop-span-events:
+    error_mode: propagate
+    trace_conditions:
+      - spanevent.name == spanevent.name
   tail_sampling:
     decision_wait: 10s
     num_traces: 20000
@@ -91,5 +104,5 @@ service:
   pipelines:
     traces:
       receivers: [otlp]
-      processors: [memory_limiter, resource/domainry, transform/sanitize, tail_sampling, batch]
+      processors: [memory_limiter, resource/domainry, filter/drop-span-events, transform/sanitize, tail_sampling, batch]
       exporters: [otlp_grpc/tempo]

@@ -6,6 +6,7 @@ import (
 	stdhttp "net/http"
 	"os"
 	"path"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -13,6 +14,8 @@ import (
 	"github.com/domainry/domainry-foundation/httpresponse"
 	monitoringapplication "github.com/domainry/domainry-monitoring/internal/application/monitoring"
 )
+
+var stableTraceFilter = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$`)
 
 // ProductGuard applies Identity authentication and one exact permission to a
 // browser-facing product route. Internal collection endpoints deliberately use
@@ -188,7 +191,16 @@ func traceSearchFromRequest(r *stdhttp.Request) (monitoringapplication.TraceSear
 		minimumDuration = time.Duration(milliseconds * float64(time.Millisecond))
 	}
 	search := monitoringapplication.TraceSearch{
-		Start: start, End: end, Limit: limit, Service: query.Get("service"), Status: monitoringapplication.TraceStatus(query.Get("status")), MinimumDuration: minimumDuration,
+		Start: start, End: end, Limit: limit,
+		Service: query.Get("service"), Owner: query.Get("owner"), Module: query.Get("module"),
+		SpanKind: query.Get("span_kind"), ExecutionID: query.Get("execution_id"), Model: query.Get("model"), Tool: query.Get("tool"),
+		Status: monitoringapplication.TraceStatus(query.Get("status")), MinimumDuration: minimumDuration,
+	}
+	for _, value := range []string{search.Service, search.Owner, search.Module, search.SpanKind, search.ExecutionID, search.Model, search.Tool} {
+		value = strings.TrimSpace(value)
+		if value != "" && !stableTraceFilter.MatchString(value) {
+			return monitoringapplication.TraceSearch{}, errors.New("trace filter is invalid")
+		}
 	}
 	return search, nil
 }

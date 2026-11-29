@@ -144,7 +144,7 @@ func TestProductTraceAPIRejectsArbitraryQueryAndReturnsFixedLink(t *testing.T) {
 	}
 
 	valid := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/api/monitoring/v2/traces?start=2026-11-29T11%3A00%3A00Z&end=2026-11-29T12%3A00%3A00Z&limit=10&status=error", nil)
+	request := httptest.NewRequest(http.MethodGet, "/api/monitoring/v2/traces?start=2026-11-29T11%3A00%3A00Z&end=2026-11-29T12%3A00%3A00Z&limit=10&status=error&owner=runtime", nil)
 	handler.Routes().ServeHTTP(valid, request)
 	if valid.Code != http.StatusOK || !strings.Contains(valid.Body.String(), `"grafana_url":"http://127.0.0.1:3000/explore?fixed=1"`) {
 		t.Fatalf("valid status=%d body=%s", valid.Code, valid.Body.String())
@@ -154,6 +154,21 @@ func TestProductTraceAPIRejectsArbitraryQueryAndReturnsFixedLink(t *testing.T) {
 	handler.Routes().ServeHTTP(link, httptest.NewRequest(http.MethodGet, "/api/monitoring/v2/traces/0123456789abcdef0123456789abcdef/link", nil))
 	if link.Code != http.StatusOK || !strings.Contains(link.Body.String(), `"grafana_url"`) {
 		t.Fatalf("link status=%d body=%s", link.Code, link.Body.String())
+	}
+}
+
+func TestTraceSearchAcceptsOnlyTypedOwnerDetailFilters(t *testing.T) {
+	request := httptest.NewRequest(http.MethodGet, "/api/monitoring/v2/traces?start=2026-11-29T11%3A00%3A00Z&end=2026-11-29T12%3A00%3A00Z&limit=10&owner=agent&module=agent&span_kind=model&execution_id=execution-42&model=gpt-domainry&tool=search", nil)
+	search, err := traceSearchFromRequest(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if search.Owner != "agent" || search.Module != "agent" || search.SpanKind != "model" || search.ExecutionID != "execution-42" || search.Model != "gpt-domainry" || search.Tool != "search" {
+		t.Fatalf("search=%#v", search)
+	}
+	request = httptest.NewRequest(http.MethodGet, "/api/monitoring/v2/traces?start=2026-11-29T11%3A00%3A00Z&end=2026-11-29T12%3A00%3A00Z&limit=10&owner=agent%22%20%7D%20%7C%20count%28%29", nil)
+	if _, err = traceSearchFromRequest(request); err == nil {
+		t.Fatal("expected unsafe owner filter to be rejected by the Tempo query compiler")
 	}
 }
 

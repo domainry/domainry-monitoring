@@ -20,9 +20,12 @@ type searchTrace struct {
 }
 
 type searchSpanSet struct {
-	Spans []struct {
-		Status string `json:"status"`
-	} `json:"spans"`
+	Spans []searchSpan `json:"spans"`
+}
+
+type searchSpan struct {
+	Status     string     `json:"status"`
+	Attributes []keyValue `json:"attributes"`
 }
 
 type traceResponse struct {
