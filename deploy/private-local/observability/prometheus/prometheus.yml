@@ -14,6 +14,7 @@ rule_files:
   - /etc/prometheus/runtime-slo-rules.yml
   - /etc/prometheus/agent-rules.yml
   - /etc/prometheus/integration-rules.yml
+  - /etc/prometheus/knowledge-rules.yml
 
 alerting:
   alertmanagers:

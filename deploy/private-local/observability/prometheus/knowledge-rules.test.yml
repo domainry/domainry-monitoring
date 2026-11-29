@@ -1,0 +1,165 @@
+rule_files:
+  - knowledge-rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'domainry_owner_capacity_current{owner="knowledge",key="index_workers",unit="workers",instance="runtime:8083",job="domainry-targets"}'
+        values: '8x10'
+      - series: 'domainry_owner_capacity_limit{owner="knowledge",key="index_workers",unit="workers",instance="runtime:8083",job="domainry-targets"}'
+        values: '8x10'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: DomainryKnowledgeWorkerSlotsExhausted
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryKnowledgeWorkerSlotsExhausted
+              instance: runtime:8083
+              job: domainry-targets
+              key: index_workers
+              owner: knowledge
+              severity: critical
+              unit: workers
+            exp_annotations:
+              summary: All shared Knowledge document worker slots are occupied
+              description: Ingest and index are stages of one bounded eight-slot worker pool; compare both queue depths and ages before changing concurrency.
+              runbook_url: docs/runbooks/knowledge-pipeline.md#shared-worker-capacity
+              dashboard_url: /monitor/capacity?owner=knowledge&key=index_workers
+
+  - interval: 1m
+    input_series:
+      - series: 'domainry_owner_capacity_utilization_ratio{owner="knowledge",key="object_storage",instance="runtime:8083",job="domainry-targets"}'
+        values: '0.96x10'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: DomainryKnowledgeObjectStorageCritical
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryKnowledgeObjectStorageCritical
+              instance: runtime:8083
+              job: domainry-targets
+              key: object_storage
+              owner: knowledge
+              severity: critical
+            exp_annotations:
+              summary: Knowledge object storage is nearly full
+              description: The configured object-storage volume has less than 5% headroom and document uploads or indexing may fail.
+              runbook_url: docs/runbooks/knowledge-pipeline.md#object-storage
+              dashboard_url: /monitor/capacity?owner=knowledge&key=object_storage
+
+  - interval: 1m
+    input_series:
+      - series: 'domainry_owner_signal_availability{owner="knowledge",kind="capacity",key="vector",availability="unknown",instance="runtime:8083",job="domainry-targets"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: DomainryKnowledgeCapacityUnknown
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryKnowledgeCapacityUnknown
+              availability: unknown
+              instance: runtime:8083
+              job: domainry-targets
+              key: vector
+              kind: capacity
+              owner: knowledge
+              severity: warning
+            exp_annotations:
+              summary: A configured Knowledge capacity signal is unknown
+              description: The source exposes no trustworthy current/limit pair or its capacity observation failed; unknown must not be interpreted as zero usage.
+              runbook_url: docs/runbooks/knowledge-pipeline.md#opaque-provider-capacity
+              dashboard_url: /monitor/capacity?owner=knowledge
+
+  - interval: 1m
+    input_series:
+      - series: 'domainry_owner_queue_state{owner="knowledge",key="ingest",state="not_converging",instance="runtime:8083",job="domainry-targets"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: DomainryKnowledgeIngestQueueNotConverging
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryKnowledgeIngestQueueNotConverging
+              instance: runtime:8083
+              job: domainry-targets
+              key: ingest
+              owner: knowledge
+              severity: critical
+              state: not_converging
+            exp_annotations:
+              summary: Knowledge ingest and security-scan work is not converging
+              description: Ingest has an expired lease, recent failed stage, or rejected security scan; inspect the durable document state before retrying.
+              runbook_url: docs/runbooks/knowledge-pipeline.md#ingest-and-security-scan
+              dashboard_url: /monitor/queues?owner=knowledge&key=ingest
+
+  - interval: 1m
+    input_series:
+      - series: 'domainry_owner_dependency_state{owner="knowledge",key="vector_store",kind="vector_store",required="true",state="degraded",instance="runtime:8083",job="domainry-targets"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: DomainryKnowledgeProviderDependencyDegraded
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryKnowledgeProviderDependencyDegraded
+              instance: runtime:8083
+              job: domainry-targets
+              key: vector_store
+              kind: vector_store
+              owner: knowledge
+              required: "true"
+              severity: warning
+              state: degraded
+            exp_annotations:
+              summary: Knowledge provider search outcomes are degraded
+              description: Recent provider calls contain verified errors; use the bounded dependency latency/error ratio and linked traces to locate the failing stage.
+              runbook_url: docs/runbooks/knowledge-pipeline.md#model-and-vector-dependencies
+              dashboard_url: /monitor/services?owner=knowledge
+
+  - interval: 1m
+    input_series:
+      - series: 'domainry_owner_slo_bad{owner="knowledge",key="index_completion",instance="runtime:8083",job="domainry-targets"}'
+        values: '2x12'
+      - series: 'domainry_owner_slo_total{owner="knowledge",key="index_completion",instance="runtime:8083",job="domainry-targets"}'
+        values: '100x12'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: DomainryKnowledgeIndexCompletionSLOBreached
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryKnowledgeIndexCompletionSLOBreached
+              instance: runtime:8083
+              job: domainry-targets
+              key: index_completion
+              owner: knowledge
+              severity: warning
+            exp_annotations:
+              summary: Knowledge index completion is below its 99% objective
+              description: More than 1% of at least 20 recent terminal document states are failed rather than ready.
+              runbook_url: docs/runbooks/knowledge-pipeline.md#index-completion-slo
+              dashboard_url: /monitor/services?owner=knowledge
+
+  - interval: 1m
+    input_series:
+      - series: 'domainry_owner_slo_bad{owner="knowledge",key="search_latency",instance="runtime:8083",job="domainry-targets"}'
+        values: '10x12'
+      - series: 'domainry_owner_slo_total{owner="knowledge",key="search_latency",instance="runtime:8083",job="domainry-targets"}'
+        values: '100x12'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: DomainryKnowledgeSearchLatencySLOBreached
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryKnowledgeSearchLatencySLOBreached
+              instance: runtime:8083
+              job: domainry-targets
+              key: search_latency
+              owner: knowledge
+              severity: warning
+            exp_annotations:
+              summary: Knowledge search is below its 95% latency objective
+              description: More than 5% of at least 20 recent searches failed or exceeded the two-second source-owned latency threshold.
+              runbook_url: docs/runbooks/knowledge-pipeline.md#search-latency-slo
+              dashboard_url: /monitor/services?owner=knowledge

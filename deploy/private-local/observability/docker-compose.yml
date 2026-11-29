@@ -58,6 +58,7 @@ services:
       - ./prometheus/runtime-slo-rules.yml:/etc/prometheus/runtime-slo-rules.yml:ro
       - ./prometheus/agent-rules.yml:/etc/prometheus/agent-rules.yml:ro
       - ./prometheus/integration-rules.yml:/etc/prometheus/integration-rules.yml:ro
+      - ./prometheus/knowledge-rules.yml:/etc/prometheus/knowledge-rules.yml:ro
       - ./prometheus/targets:/etc/prometheus/targets:ro
       - prometheus-data:/prometheus
     ports:

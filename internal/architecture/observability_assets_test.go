@@ -149,6 +149,45 @@ func TestMonitorOwnsIntegrationAlertsAndRunbook(t *testing.T) {
 	}
 }
 
+func TestMonitorOwnsKnowledgeAlertsAndRunbook(t *testing.T) {
+	_, source, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("resolve architecture test source")
+	}
+	root := filepath.Clean(filepath.Join(filepath.Dir(source), "../.."))
+	rules, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/prometheus/knowledge-rules.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(rules)
+	for _, required := range []string{
+		"DomainryKnowledgeWorkerSlotsExhausted", "DomainryKnowledgeObjectStorageCritical", "DomainryKnowledgeCapacityUnknown",
+		"DomainryKnowledgeIngestQueueNotConverging", "DomainryKnowledgeIndexQueueNotConverging", "DomainryKnowledgeProviderDependencyDegraded",
+		"DomainryKnowledgeIndexCompletionSLOBreached", "DomainryKnowledgeSearchLatencySLOBreached",
+		"docs/runbooks/knowledge-pipeline.md#shared-worker-capacity", "docs/runbooks/knowledge-pipeline.md#ingest-and-security-scan",
+	} {
+		if !strings.Contains(text, required) {
+			t.Fatalf("Knowledge alert assets are missing %q", required)
+		}
+	}
+	for _, forbidden := range []string{"workspace_id", "user_id", "library_id", "document_id", "page_id"} {
+		if strings.Contains(strings.ToLower(text), forbidden) {
+			t.Fatalf("Knowledge alert rules contain high-cardinality label %q", forbidden)
+		}
+	}
+	prometheus, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/prometheus/prometheus.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	compose, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/docker-compose.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(prometheus), "/etc/prometheus/knowledge-rules.yml") || !strings.Contains(string(compose), "./prometheus/knowledge-rules.yml:/etc/prometheus/knowledge-rules.yml:ro") {
+		t.Fatal("Prometheus does not load the Monitor-owned Knowledge rules")
+	}
+}
+
 func TestOTelTraceEgressIsFailClosedAndOwnerEvidenceIsInterlinked(t *testing.T) {
 	_, source, _, ok := runtime.Caller(0)
 	if !ok {

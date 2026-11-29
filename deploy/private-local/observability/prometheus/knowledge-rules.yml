@@ -1,0 +1,106 @@
+groups:
+  - name: domainry-knowledge-capacity
+    interval: 15s
+    rules:
+      - alert: DomainryKnowledgeWorkerSlotsExhausted
+        expr: |
+          domainry_owner_capacity_current{owner="knowledge",key="index_workers"}
+          >=
+          domainry_owner_capacity_limit{owner="knowledge",key="index_workers"} > 0
+        for: 2m
+        labels: {severity: critical, owner: knowledge}
+        annotations:
+          summary: All shared Knowledge document worker slots are occupied
+          description: Ingest and index are stages of one bounded eight-slot worker pool; compare both queue depths and ages before changing concurrency.
+          runbook_url: docs/runbooks/knowledge-pipeline.md#shared-worker-capacity
+          dashboard_url: /monitor/capacity?owner=knowledge&key=index_workers
+      - alert: DomainryKnowledgeObjectStorageWarning
+        expr: domainry_owner_capacity_utilization_ratio{owner="knowledge",key="object_storage"} >= 0.80
+        for: 10m
+        labels: {severity: warning, owner: knowledge}
+        annotations:
+          summary: Knowledge object storage is above 80%
+          description: The configured object-storage volume is losing headroom; verify growth, retention, and backup evidence.
+          runbook_url: docs/runbooks/knowledge-pipeline.md#object-storage
+          dashboard_url: /monitor/capacity?owner=knowledge&key=object_storage
+      - alert: DomainryKnowledgeObjectStorageCritical
+        expr: domainry_owner_capacity_utilization_ratio{owner="knowledge",key="object_storage"} >= 0.95
+        for: 5m
+        labels: {severity: critical, owner: knowledge}
+        annotations:
+          summary: Knowledge object storage is nearly full
+          description: The configured object-storage volume has less than 5% headroom and document uploads or indexing may fail.
+          runbook_url: docs/runbooks/knowledge-pipeline.md#object-storage
+          dashboard_url: /monitor/capacity?owner=knowledge&key=object_storage
+      - alert: DomainryKnowledgeCapacityUnknown
+        expr: domainry_owner_signal_availability{owner="knowledge",kind="capacity",key=~"model|vector|object_storage",availability="unknown"} == 1
+        for: 15m
+        labels: {severity: warning, owner: knowledge}
+        annotations:
+          summary: A configured Knowledge capacity signal is unknown
+          description: The source exposes no trustworthy current/limit pair or its capacity observation failed; unknown must not be interpreted as zero usage.
+          runbook_url: docs/runbooks/knowledge-pipeline.md#opaque-provider-capacity
+          dashboard_url: /monitor/capacity?owner=knowledge
+
+  - name: domainry-knowledge-pipeline-health
+    interval: 15s
+    rules:
+      - alert: DomainryKnowledgeIngestQueueNotConverging
+        expr: domainry_owner_queue_state{owner="knowledge",key="ingest",state="not_converging"} == 1
+        for: 5m
+        labels: {severity: critical, owner: knowledge}
+        annotations:
+          summary: Knowledge ingest and security-scan work is not converging
+          description: Ingest has an expired lease, recent failed stage, or rejected security scan; inspect the durable document state before retrying.
+          runbook_url: docs/runbooks/knowledge-pipeline.md#ingest-and-security-scan
+          dashboard_url: /monitor/queues?owner=knowledge&key=ingest
+      - alert: DomainryKnowledgeIndexQueueNotConverging
+        expr: domainry_owner_queue_state{owner="knowledge",key="index",state="not_converging"} == 1
+        for: 5m
+        labels: {severity: critical, owner: knowledge}
+        annotations:
+          summary: Knowledge projection or index work is not converging
+          description: Index work has an expired lease or recent terminal failure; inspect page projection and remote provider stages.
+          runbook_url: docs/runbooks/knowledge-pipeline.md#index-pipeline
+          dashboard_url: /monitor/queues?owner=knowledge&key=index
+      - alert: DomainryKnowledgeProviderDependencyDegraded
+        expr: domainry_owner_dependency_state{owner="knowledge",key=~"model_provider|vector_store",required="true",state="degraded"} == 1
+        for: 5m
+        labels: {severity: warning, owner: knowledge}
+        annotations:
+          summary: Knowledge provider search outcomes are degraded
+          description: Recent provider calls contain verified errors; use the bounded dependency latency/error ratio and linked traces to locate the failing stage.
+          runbook_url: docs/runbooks/knowledge-pipeline.md#model-and-vector-dependencies
+          dashboard_url: /monitor/services?owner=knowledge
+      - alert: DomainryKnowledgeIndexCompletionSLOBreached
+        expr: |
+          (
+            domainry_owner_slo_bad{owner="knowledge",key="index_completion"}
+            /
+            clamp_min(domainry_owner_slo_total{owner="knowledge",key="index_completion"}, 1)
+          ) > 0.01
+          and on(instance, job, owner, key)
+          domainry_owner_slo_total{owner="knowledge",key="index_completion"} >= 20
+        for: 5m
+        labels: {severity: warning, owner: knowledge}
+        annotations:
+          summary: Knowledge index completion is below its 99% objective
+          description: More than 1% of at least 20 recent terminal document states are failed rather than ready.
+          runbook_url: docs/runbooks/knowledge-pipeline.md#index-completion-slo
+          dashboard_url: /monitor/services?owner=knowledge
+      - alert: DomainryKnowledgeSearchLatencySLOBreached
+        expr: |
+          (
+            domainry_owner_slo_bad{owner="knowledge",key="search_latency"}
+            /
+            clamp_min(domainry_owner_slo_total{owner="knowledge",key="search_latency"}, 1)
+          ) > 0.05
+          and on(instance, job, owner, key)
+          domainry_owner_slo_total{owner="knowledge",key="search_latency"} >= 20
+        for: 5m
+        labels: {severity: warning, owner: knowledge}
+        annotations:
+          summary: Knowledge search is below its 95% latency objective
+          description: More than 5% of at least 20 recent searches failed or exceeded the two-second source-owned latency threshold.
+          runbook_url: docs/runbooks/knowledge-pipeline.md#search-latency-slo
+          dashboard_url: /monitor/services?owner=knowledge
