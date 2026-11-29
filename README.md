@@ -67,6 +67,11 @@ boundary. Durable export queue, artifact capacity, execution concurrency, and
 final completion remain under the Data Exchange owner and are not duplicated
 as Report metrics.
 
+`audit-rules.yml` and `docs/runbooks/audit-events.md` cover Audit-owned logical
+event storage and append failures. Archive, retention cleanup, purge, and legal
+holds remain Lifecycle-owned and are intentionally not duplicated as Audit
+queues.
+
 ## Source layout
 
 - `module`: thin embedded topology facade.

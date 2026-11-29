@@ -1,0 +1,45 @@
+groups:
+  - name: domainry-audit-capacity
+    interval: 15s
+    rules:
+      - alert: DomainryAuditEventStorageLimitMissing
+        expr: |
+          domainry_owner_capacity_current{owner="audit",key="event_storage"}
+          unless on(instance, job, owner, key)
+          domainry_owner_capacity_limit{owner="audit",key="event_storage"}
+        for: 10m
+        labels: {severity: warning, owner: audit}
+        annotations:
+          summary: Audit event storage has no owner-specific limit
+          description: Exact logical Audit event bytes are observable, but the host exposes no Audit-specific storage quota or admission ceiling.
+          runbook_url: docs/runbooks/audit-events.md#audit-event-storage
+          dashboard_url: /monitor/capacity?owner=audit&key=event_storage
+
+  - name: domainry-audit-append-health
+    interval: 15s
+    rules:
+      - alert: DomainryAuditPersistenceDegraded
+        expr: domainry_owner_dependency_state{owner="audit",key="persistence",required="true",state="degraded"} == 1
+        for: 2m
+        labels: {severity: critical, owner: audit}
+        annotations:
+          summary: Audit append persistence is degraded
+          description: More than 1% of recent synchronous or transactional Audit append calls failed; mandatory business mutations may be compensating or failing closed.
+          runbook_url: docs/runbooks/audit-events.md#append-persistence
+          dashboard_url: /monitor/services?owner=audit
+      - alert: DomainryAuditAppendSuccessSLOBreached
+        expr: |
+          (
+            domainry_owner_slo_bad{owner="audit",key="append_success"}
+            /
+            clamp_min(domainry_owner_slo_total{owner="audit",key="append_success"}, 1)
+          ) > 0.001
+          and on(instance, job, owner, key)
+          domainry_owner_slo_total{owner="audit",key="append_success"} >= 20
+        for: 2m
+        labels: {severity: critical, owner: audit}
+        annotations:
+          summary: Audit append success is below its 99.9% objective
+          description: At least one of 20 or more recent Audit append boundaries failed; inspect the originating mutation and database trace before retrying.
+          runbook_url: docs/runbooks/audit-events.md#append-success-slo
+          dashboard_url: /monitor/services?owner=audit

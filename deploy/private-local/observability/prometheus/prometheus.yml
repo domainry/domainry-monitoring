@@ -19,6 +19,7 @@ rule_files:
   - /etc/prometheus/notification-rules.yml
   - /etc/prometheus/data-exchange-rules.yml
   - /etc/prometheus/report-rules.yml
+  - /etc/prometheus/audit-rules.yml
 
 alerting:
   alertmanagers:
