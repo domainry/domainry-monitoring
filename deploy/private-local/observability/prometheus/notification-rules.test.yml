@@ -1,0 +1,145 @@
+rule_files:
+  - notification-rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'domainry_owner_signal_availability{owner="notification",kind="capacity",key="provider_quota",availability="unknown",instance="runtime:8083",job="domainry-targets"}'
+        values: '1x15'
+    alert_rule_test:
+      - eval_time: 11m
+        alertname: DomainryNotificationProviderQuotaUnknown
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryNotificationProviderQuotaUnknown
+              availability: unknown
+              instance: runtime:8083
+              job: domainry-targets
+              key: provider_quota
+              kind: capacity
+              owner: notification
+              severity: warning
+            exp_annotations:
+              summary: Notification provider quota is unknown
+              description: Delivery is configured, but the Delivery Gateway exposes no safely paired upstream usage and limit contract.
+              runbook_url: docs/runbooks/notification-delivery.md#provider-quota
+              dashboard_url: /monitor/capacity?owner=notification&key=provider_quota
+
+  - interval: 1m
+    input_series:
+      - series: 'domainry_owner_capacity_current{owner="notification",key="worker_slots",unit="workers",instance="runtime:8083",job="domainry-targets"}'
+        values: '2x10'
+      - series: 'domainry_owner_capacity_limit{owner="notification",key="worker_slots",unit="workers",instance="runtime:8083",job="domainry-targets"}'
+        values: '2x10'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: DomainryNotificationWorkerSlotsExhausted
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryNotificationWorkerSlotsExhausted
+              instance: runtime:8083
+              job: domainry-targets
+              key: worker_slots
+              owner: notification
+              severity: critical
+              unit: workers
+            exp_annotations:
+              summary: All Notification execution lanes are occupied
+              description: Live local inbox and channel-plan leases have reached the exact execution topology limit.
+              runbook_url: docs/runbooks/notification-delivery.md#worker-capacity
+              dashboard_url: /monitor/capacity?owner=notification&key=worker_slots
+
+  - interval: 1m
+    input_series:
+      - series: 'domainry_owner_signal_availability{owner="notification",kind="capacity",key="worker_slots",availability="unknown",instance="runtime:8083",job="domainry-targets"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: DomainryNotificationWorkerUnavailable
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryNotificationWorkerUnavailable
+              availability: unknown
+              instance: runtime:8083
+              job: domainry-targets
+              key: worker_slots
+              kind: capacity
+              owner: notification
+              severity: critical
+            exp_annotations:
+              summary: Notification worker capacity is unknown
+              description: One or more configured durable-processing lanes are not running, so zero usage must not be interpreted as free capacity.
+              runbook_url: docs/runbooks/notification-delivery.md#worker-capacity
+              dashboard_url: /monitor/capacity?owner=notification&key=worker_slots
+
+  - interval: 1m
+    input_series:
+      - series: 'domainry_owner_queue_state{owner="notification",key="delivery",state="not_converging",instance="runtime:8083",job="domainry-targets"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: DomainryNotificationDeliveryQueueNotConverging
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryNotificationDeliveryQueueNotConverging
+              instance: runtime:8083
+              job: domainry-targets
+              key: delivery
+              owner: notification
+              severity: critical
+              state: not_converging
+            exp_annotations:
+              summary: Notification delivery recovery is not converging
+              description: An inbox-event or channel-plan lease expired, or durable dead-letter work remains unresolved.
+              runbook_url: docs/runbooks/notification-delivery.md#delivery-recovery-queue
+              dashboard_url: /monitor/queues?owner=notification&key=delivery
+
+  - interval: 1m
+    input_series:
+      - series: 'domainry_owner_dependency_state{owner="notification",key="provider",kind="delivery_gateway",required="true",state="degraded",instance="runtime:8083",job="domainry-targets"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: DomainryNotificationProviderDegraded
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryNotificationProviderDegraded
+              instance: runtime:8083
+              job: domainry-targets
+              key: provider
+              kind: delivery_gateway
+              owner: notification
+              required: "true"
+              severity: warning
+              state: degraded
+            exp_annotations:
+              summary: Notification delivery provider is degraded
+              description: More than 1% of recent calls that reached the Delivery Gateway failed; inspect dependency latency and linked traces.
+              runbook_url: docs/runbooks/notification-delivery.md#delivery-provider
+              dashboard_url: /monitor/services?owner=notification
+
+  - interval: 1m
+    input_series:
+      - series: 'domainry_owner_slo_bad{owner="notification",key="delivery_completion",instance="runtime:8083",job="domainry-targets"}'
+        values: '2x12'
+      - series: 'domainry_owner_slo_total{owner="notification",key="delivery_completion",instance="runtime:8083",job="domainry-targets"}'
+        values: '100x12'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: DomainryNotificationDeliveryCompletionSLOBreached
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryNotificationDeliveryCompletionSLOBreached
+              instance: runtime:8083
+              job: domainry-targets
+              key: delivery_completion
+              owner: notification
+              severity: warning
+            exp_annotations:
+              summary: Notification delivery completion is below its 99% objective
+              description: More than 1% of at least 20 recent durable channel-plan terminal outcomes failed.
+              runbook_url: docs/runbooks/notification-delivery.md#delivery-completion-slo
+              dashboard_url: /monitor/services?owner=notification
+
