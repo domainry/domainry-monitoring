@@ -60,6 +60,13 @@ Private Domainry Go modules are downloaded as released package tags. The Docker 
 
 See [`deploy/private-local/observability/README.md`](deploy/private-local/observability/README.md) for build and startup commands.
 
+Monitor centrally owns the module alert policy and runbooks. In particular,
+`report-rules.yml` and `docs/runbooks/report-snapshots.md` alert on Report-owned
+snapshot recovery/concurrency and the Report-to-Data-Exchange submission
+boundary. Durable export queue, artifact capacity, execution concurrency, and
+final completion remain under the Data Exchange owner and are not duplicated
+as Report metrics.
+
 ## Source layout
 
 - `module`: thin embedded topology facade.

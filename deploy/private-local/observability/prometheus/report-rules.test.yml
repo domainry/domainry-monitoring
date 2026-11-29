@@ -1,0 +1,118 @@
+rule_files:
+  - report-rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'domainry_owner_capacity_current{owner="report",key="snapshot_concurrency",unit="refreshes",instance="runtime:8083",job="domainry-targets"}'
+        values: '2x15'
+    alert_rule_test:
+      - eval_time: 11m
+        alertname: DomainryReportSnapshotConcurrencyLimitMissing
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryReportSnapshotConcurrencyLimitMissing
+              instance: runtime:8083
+              job: domainry-targets
+              key: snapshot_concurrency
+              owner: report
+              severity: warning
+              unit: refreshes
+            exp_annotations:
+              summary: Report snapshot concurrency has no admission limit
+              description: Live synchronous snapshot refresh leases are observable, but Report exposes no shared concurrency ceiling.
+              runbook_url: docs/runbooks/report-snapshots.md#snapshot-concurrency
+              dashboard_url: /monitor/capacity?owner=report&key=snapshot_concurrency
+
+  - interval: 1m
+    input_series:
+      - series: 'domainry_owner_queue_state{owner="report",key="snapshot_recovery",state="not_converging",instance="runtime:8083",job="domainry-targets"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: DomainryReportSnapshotRecoveryNotConverging
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryReportSnapshotRecoveryNotConverging
+              instance: runtime:8083
+              job: domainry-targets
+              key: snapshot_recovery
+              owner: report
+              severity: critical
+              state: not_converging
+            exp_annotations:
+              summary: Report snapshot recovery is not converging
+              description: At least one snapshot refresh failed or its synchronous request lease expired; the same idempotent refresh must be retried after root-cause inspection.
+              runbook_url: docs/runbooks/report-snapshots.md#snapshot-recovery
+              dashboard_url: /monitor/queues?owner=report&key=snapshot_recovery
+
+  - interval: 1m
+    input_series:
+      - series: 'domainry_owner_dependency_state{owner="report",key="data_exchange",required="true",state="degraded",instance="runtime:8083",job="domainry-targets"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: DomainryReportDataExchangeDegraded
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryReportDataExchangeDegraded
+              instance: runtime:8083
+              job: domainry-targets
+              key: data_exchange
+              owner: report
+              required: true
+              severity: critical
+              state: degraded
+            exp_annotations:
+              summary: Report export submission dependency is degraded
+              description: Calls from Report into the Data Exchange export gateway are failing; inspect Report submission traces and the Data Exchange job owner together.
+              runbook_url: docs/runbooks/report-snapshots.md#export-ownership-and-dependency
+              dashboard_url: /monitor/services?owner=report
+
+  - interval: 1m
+    input_series:
+      - series: 'domainry_owner_slo_bad{owner="report",key="export_submission",instance="runtime:8083",job="domainry-targets"}'
+        values: '2x12'
+      - series: 'domainry_owner_slo_total{owner="report",key="export_submission",instance="runtime:8083",job="domainry-targets"}'
+        values: '100x12'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: DomainryReportExportSubmissionSLOBreached
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryReportExportSubmissionSLOBreached
+              instance: runtime:8083
+              job: domainry-targets
+              key: export_submission
+              owner: report
+              severity: warning
+            exp_annotations:
+              summary: Report export submission is below its 99% objective
+              description: More than 1% of at least 20 recent Report-to-Data-Exchange submissions failed; this is submission quality, not final export completion.
+              runbook_url: docs/runbooks/report-snapshots.md#export-submission-slo
+              dashboard_url: /monitor/services?owner=report
+
+  - interval: 1m
+    input_series:
+      - series: 'domainry_owner_slo_bad{owner="report",key="snapshot_completion",instance="runtime:8083",job="domainry-targets"}'
+        values: '2x12'
+      - series: 'domainry_owner_slo_total{owner="report",key="snapshot_completion",instance="runtime:8083",job="domainry-targets"}'
+        values: '100x12'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: DomainryReportSnapshotCompletionSLOBreached
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryReportSnapshotCompletionSLOBreached
+              instance: runtime:8083
+              job: domainry-targets
+              key: snapshot_completion
+              owner: report
+              severity: warning
+            exp_annotations:
+              summary: Report snapshot completion is below its 99% objective
+              description: More than 1% of at least 20 recent durable snapshot terminal outcomes failed instead of succeeding.
+              runbook_url: docs/runbooks/report-snapshots.md#snapshot-completion-slo
+              dashboard_url: /monitor/services?owner=report

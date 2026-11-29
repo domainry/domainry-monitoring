@@ -302,6 +302,44 @@ func TestMonitorOwnsDataExchangeAlertsAndRunbook(t *testing.T) {
 	}
 }
 
+func TestMonitorOwnsReportAlertsAndRunbook(t *testing.T) {
+	_, source, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("resolve architecture test source")
+	}
+	root := filepath.Clean(filepath.Join(filepath.Dir(source), "../.."))
+	rules, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/prometheus/report-rules.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(rules)
+	for _, required := range []string{
+		"DomainryReportSnapshotConcurrencyLimitMissing", "DomainryReportSnapshotRecoveryNotConverging", "DomainryReportDataExchangeDegraded",
+		"DomainryReportExportSubmissionSLOBreached", "DomainryReportSnapshotCompletionSLOBreached",
+		"docs/runbooks/report-snapshots.md#snapshot-concurrency", "docs/runbooks/report-snapshots.md#export-ownership-and-dependency",
+	} {
+		if !strings.Contains(text, required) {
+			t.Fatalf("Report alert assets are missing %q", required)
+		}
+	}
+	for _, forbidden := range []string{"workspace_id", "user_id", "report_key", "snapshot_id", "job_id", "artifact_id", "object_key", "lease_owner"} {
+		if strings.Contains(strings.ToLower(text), forbidden) {
+			t.Fatalf("Report alert rules contain high-cardinality label %q", forbidden)
+		}
+	}
+	prometheus, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/prometheus/prometheus.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	compose, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/docker-compose.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(prometheus), "/etc/prometheus/report-rules.yml") || !strings.Contains(string(compose), "./prometheus/report-rules.yml:/etc/prometheus/report-rules.yml:ro") {
+		t.Fatal("Prometheus does not load the Monitor-owned Report rules")
+	}
+}
+
 func TestOTelTraceEgressIsFailClosedAndOwnerEvidenceIsInterlinked(t *testing.T) {
 	_, source, _, ok := runtime.Caller(0)
 	if !ok {
