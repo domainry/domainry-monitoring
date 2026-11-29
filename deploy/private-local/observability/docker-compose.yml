@@ -61,6 +61,7 @@ services:
       - ./prometheus/knowledge-rules.yml:/etc/prometheus/knowledge-rules.yml:ro
       - ./prometheus/scheduler-rules.yml:/etc/prometheus/scheduler-rules.yml:ro
       - ./prometheus/notification-rules.yml:/etc/prometheus/notification-rules.yml:ro
+      - ./prometheus/data-exchange-rules.yml:/etc/prometheus/data-exchange-rules.yml:ro
       - ./prometheus/targets:/etc/prometheus/targets:ro
       - prometheus-data:/prometheus
     ports:

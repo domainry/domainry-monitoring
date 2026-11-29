@@ -1,0 +1,120 @@
+rule_files:
+  - data-exchange-rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'domainry_owner_capacity_current{owner="data_exchange",key="worker_slots",unit="workers",instance="runtime:8083",job="domainry-targets"}'
+        values: '1x10'
+      - series: 'domainry_owner_capacity_limit{owner="data_exchange",key="worker_slots",unit="workers",instance="runtime:8083",job="domainry-targets"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: DomainryDataExchangeWorkerSlotsExhausted
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryDataExchangeWorkerSlotsExhausted
+              instance: runtime:8083
+              job: domainry-targets
+              key: worker_slots
+              owner: data_exchange
+              severity: critical
+              unit: workers
+            exp_annotations:
+              summary: Data Exchange background worker is occupied
+              description: The single serial background job processor has a live lease; batch size is not additional concurrency.
+              runbook_url: docs/runbooks/data-exchange-jobs.md#background-worker-capacity
+              dashboard_url: /monitor/capacity?owner=data_exchange&key=worker_slots
+
+  - interval: 1m
+    input_series:
+      - series: 'domainry_owner_capacity_current{owner="data_exchange",key="artifact_storage",unit="bytes",instance="runtime:8083",job="domainry-targets"}'
+        values: '4096x15'
+    alert_rule_test:
+      - eval_time: 11m
+        alertname: DomainryDataExchangeArtifactLimitMissing
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryDataExchangeArtifactLimitMissing
+              instance: runtime:8083
+              job: domainry-targets
+              key: artifact_storage
+              owner: data_exchange
+              severity: warning
+              unit: bytes
+            exp_annotations:
+              summary: Data Exchange artifact storage limit is not configured
+              description: Durable source and result bytes are observable, but the host exposes no Data Exchange-specific storage quota.
+              runbook_url: docs/runbooks/data-exchange-jobs.md#artifact-storage
+              dashboard_url: /monitor/capacity?owner=data_exchange&key=artifact_storage
+
+  - interval: 1m
+    input_series:
+      - series: 'domainry_owner_signal_availability{owner="data_exchange",kind="capacity",key="worker_slots",availability="unknown",instance="runtime:8083",job="domainry-targets"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: DomainryDataExchangeWorkerUnavailable
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryDataExchangeWorkerUnavailable
+              availability: unknown
+              instance: runtime:8083
+              job: domainry-targets
+              key: worker_slots
+              kind: capacity
+              owner: data_exchange
+              severity: critical
+            exp_annotations:
+              summary: Data Exchange worker capacity is unknown
+              description: The configured background processor is not running, so zero usage must not be interpreted as free capacity.
+              runbook_url: docs/runbooks/data-exchange-jobs.md#background-worker-capacity
+              dashboard_url: /monitor/capacity?owner=data_exchange&key=worker_slots
+
+  - interval: 1m
+    input_series:
+      - series: 'domainry_owner_queue_state{owner="data_exchange",key="job",state="not_converging",instance="runtime:8083",job="domainry-targets"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: DomainryDataExchangeJobQueueNotConverging
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryDataExchangeJobQueueNotConverging
+              instance: runtime:8083
+              job: domainry-targets
+              key: job
+              owner: data_exchange
+              severity: critical
+              state: not_converging
+            exp_annotations:
+              summary: Data Exchange job recovery is not converging
+              description: A running lease expired or a durable job reached terminal failure; inspect the oldest job trace before redrive.
+              runbook_url: docs/runbooks/data-exchange-jobs.md#job-recovery-queue
+              dashboard_url: /monitor/queues?owner=data_exchange&key=job
+
+  - interval: 1m
+    input_series:
+      - series: 'domainry_owner_slo_bad{owner="data_exchange",key="job_completion",instance="runtime:8083",job="domainry-targets"}'
+        values: '2x12'
+      - series: 'domainry_owner_slo_total{owner="data_exchange",key="job_completion",instance="runtime:8083",job="domainry-targets"}'
+        values: '100x12'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: DomainryDataExchangeJobCompletionSLOBreached
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryDataExchangeJobCompletionSLOBreached
+              instance: runtime:8083
+              job: domainry-targets
+              key: job_completion
+              owner: data_exchange
+              severity: warning
+            exp_annotations:
+              summary: Data Exchange job completion is below its 99% objective
+              description: More than 1% of at least 20 recent durable terminal jobs reached dead letter instead of completion.
+              runbook_url: docs/runbooks/data-exchange-jobs.md#job-completion-slo
+              dashboard_url: /monitor/services?owner=data_exchange
+

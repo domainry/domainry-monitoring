@@ -17,6 +17,7 @@ rule_files:
   - /etc/prometheus/knowledge-rules.yml
   - /etc/prometheus/scheduler-rules.yml
   - /etc/prometheus/notification-rules.yml
+  - /etc/prometheus/data-exchange-rules.yml
 
 alerting:
   alertmanagers:

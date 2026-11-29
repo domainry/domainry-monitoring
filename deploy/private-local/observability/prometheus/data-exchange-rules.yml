@@ -1,0 +1,88 @@
+groups:
+  - name: domainry-data-exchange-capacity
+    interval: 15s
+    rules:
+      - alert: DomainryDataExchangeWorkerSlotsExhausted
+        expr: |
+          domainry_owner_capacity_current{owner="data_exchange",key="worker_slots"}
+          >=
+          domainry_owner_capacity_limit{owner="data_exchange",key="worker_slots"} > 0
+        for: 2m
+        labels: {severity: critical, owner: data_exchange}
+        annotations:
+          summary: Data Exchange background worker is occupied
+          description: The single serial background job processor has a live lease; batch size is not additional concurrency.
+          runbook_url: docs/runbooks/data-exchange-jobs.md#background-worker-capacity
+          dashboard_url: /monitor/capacity?owner=data_exchange&key=worker_slots
+      - alert: DomainryDataExchangeWorkerUnavailable
+        expr: domainry_owner_signal_availability{owner="data_exchange",kind="capacity",key="worker_slots",availability="unknown"} == 1
+        for: 5m
+        labels: {severity: critical, owner: data_exchange}
+        annotations:
+          summary: Data Exchange worker capacity is unknown
+          description: The configured background processor is not running, so zero usage must not be interpreted as free capacity.
+          runbook_url: docs/runbooks/data-exchange-jobs.md#background-worker-capacity
+          dashboard_url: /monitor/capacity?owner=data_exchange&key=worker_slots
+      - alert: DomainryDataExchangeExecutionLimitMissing
+        expr: |
+          domainry_owner_capacity_current{owner="data_exchange",key="execution_concurrency"}
+          unless on(instance, job, owner, key)
+          domainry_owner_capacity_limit{owner="data_exchange",key="execution_concurrency"}
+        for: 10m
+        labels: {severity: warning, owner: data_exchange}
+        annotations:
+          summary: Data Exchange total execution limit is not configured
+          description: Live background and request-inline executions are observable, but the host exposes no total admission ceiling.
+          runbook_url: docs/runbooks/data-exchange-jobs.md#total-execution-concurrency
+          dashboard_url: /monitor/capacity?owner=data_exchange&key=execution_concurrency
+      - alert: DomainryDataExchangeArtifactLimitMissing
+        expr: |
+          domainry_owner_capacity_current{owner="data_exchange",key="artifact_storage"}
+          unless on(instance, job, owner, key)
+          domainry_owner_capacity_limit{owner="data_exchange",key="artifact_storage"}
+        for: 10m
+        labels: {severity: warning, owner: data_exchange}
+        annotations:
+          summary: Data Exchange artifact storage limit is not configured
+          description: Durable source and result bytes are observable, but the host exposes no Data Exchange-specific storage quota.
+          runbook_url: docs/runbooks/data-exchange-jobs.md#artifact-storage
+          dashboard_url: /monitor/capacity?owner=data_exchange&key=artifact_storage
+
+  - name: domainry-data-exchange-job-health
+    interval: 15s
+    rules:
+      - alert: DomainryDataExchangeJobQueueNotConverging
+        expr: domainry_owner_queue_state{owner="data_exchange",key="job",state="not_converging"} == 1
+        for: 5m
+        labels: {severity: critical, owner: data_exchange}
+        annotations:
+          summary: Data Exchange job recovery is not converging
+          description: A running lease expired or a durable job reached terminal failure; inspect the oldest job trace before redrive.
+          runbook_url: docs/runbooks/data-exchange-jobs.md#job-recovery-queue
+          dashboard_url: /monitor/queues?owner=data_exchange&key=job
+      - alert: DomainryDataExchangeJobQueueGrowing
+        expr: domainry_owner_queue_state{owner="data_exchange",key="job",state="growing"} == 1
+        for: 10m
+        labels: {severity: warning, owner: data_exchange}
+        annotations:
+          summary: Data Exchange job recovery is growing
+          description: Five-minute durable job arrivals exceed terminal completions while recovery work remains.
+          runbook_url: docs/runbooks/data-exchange-jobs.md#job-recovery-queue
+          dashboard_url: /monitor/queues?owner=data_exchange&key=job
+      - alert: DomainryDataExchangeJobCompletionSLOBreached
+        expr: |
+          (
+            domainry_owner_slo_bad{owner="data_exchange",key="job_completion"}
+            /
+            clamp_min(domainry_owner_slo_total{owner="data_exchange",key="job_completion"}, 1)
+          ) > 0.01
+          and on(instance, job, owner, key)
+          domainry_owner_slo_total{owner="data_exchange",key="job_completion"} >= 20
+        for: 5m
+        labels: {severity: warning, owner: data_exchange}
+        annotations:
+          summary: Data Exchange job completion is below its 99% objective
+          description: More than 1% of at least 20 recent durable terminal jobs reached dead letter instead of completion.
+          runbook_url: docs/runbooks/data-exchange-jobs.md#job-completion-slo
+          dashboard_url: /monitor/services?owner=data_exchange
+
