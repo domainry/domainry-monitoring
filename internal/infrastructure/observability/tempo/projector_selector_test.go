@@ -71,3 +71,36 @@ func TestTraceDetailSelectorProjectsReportSnapshotWithoutSummary(t *testing.T) {
 		t.Fatalf("Report idempotency key projected into trace attributes: %v", attributes)
 	}
 }
+
+func TestTraceDetailSelectorProjectsNotificationWorkWithoutRecipientOrContent(t *testing.T) {
+	for _, test := range []struct {
+		name, executionID, reference, operation string
+	}{
+		{name: "inbox", executionID: "event-42", reference: "event:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", operation: "notification.inbox.materialize"},
+		{name: "delivery", executionID: "delivery-42", reference: "delivery:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", operation: "notification.delivery.dispatch"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			attributes := allowedAttributes([]keyValue{
+				{Key: "domainry.owner", Value: anyValue{StringValue: "notification"}},
+				{Key: "domainry.operation.key", Value: anyValue{StringValue: test.operation}},
+				{Key: "domainry.span.kind", Value: anyValue{StringValue: "notification"}},
+				{Key: "domainry.execution_id", Value: anyValue{StringValue: test.executionID}},
+				{Key: "domainry.content.reference", Value: anyValue{StringValue: test.reference}},
+				{Key: "domainry.attempt", Value: anyValue{IntValue: []byte("2")}},
+				{Key: "recipient_user_ids", Value: anyValue{StringValue: "recipient-secret"}},
+				{Key: "variables", Value: anyValue{StringValue: `{"password":"variable-secret"}`}},
+				{Key: "rendered_content", Value: anyValue{StringValue: "message-secret"}},
+				{Key: "trace_context", Value: anyValue{StringValue: "trace-secret"}},
+			})
+			selector := traceDetailSelector(attributes)
+			if selector == nil || selector.Owner != "notification" || selector.OwnerExecutionID != test.executionID || selector.ContentReference != test.reference || selector.OperationKey != test.operation || selector.SpanKind != "notification" || selector.Attempt == nil || *selector.Attempt != 2 {
+				t.Fatalf("selector=%+v", selector)
+			}
+			for _, forbidden := range []string{"recipient_user_ids", "variables", "rendered_content", "trace_context"} {
+				if _, projected := attributes[forbidden]; projected {
+					t.Fatalf("Notification private field %q projected into trace attributes: %v", forbidden, attributes)
+				}
+			}
+		})
+	}
+}
