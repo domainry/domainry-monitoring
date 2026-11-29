@@ -46,3 +46,43 @@ tests:
               description: Prometheus cannot scrape the target. Missing observations must be shown as unknown, never as zero or healthy.
               runbook_url: docs/runbooks/target-down.md
               dashboard_url: /monitor/services
+
+  - interval: 1m
+    input_series:
+      - series: 'domainry_monitoring_backend_queries_total{backend="tempo",operation="search",outcome="error"}'
+        values: '0+1x10'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: DomainryMonitorBackendQueryFailures
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryMonitorBackendQueryFailures
+              backend: tempo
+              operation: search
+              outcome: error
+              owner: monitoring
+              severity: warning
+            exp_annotations:
+              summary: Domainry Monitor backend queries are failing
+              description: A bounded Prometheus, Alertmanager, Tempo, or Loki query failed. The product must mark only the affected evidence unavailable.
+              runbook_url: docs/runbooks/monitoring-pipeline.md#backend-query
+              dashboard_url: /monitor/pipeline
+
+  - interval: 1m
+    input_series:
+      - series: 'prometheus_tsdb_storage_blocks_bytes{instance="prometheus:9090"}'
+        values: '9600000000x30'
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: DomainryPrometheusRetentionCapacityCritical
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryPrometheusRetentionCapacityCritical
+              instance: prometheus:9090
+              owner: monitoring
+              severity: warning
+            exp_annotations:
+              summary: Prometheus retention storage is approaching its configured cap
+              description: Stored TSDB blocks exceed 9.5 GB of the local 10 GB retention budget. Inspect growth and safely resize or reduce retention.
+              runbook_url: docs/runbooks/monitoring-pipeline.md#retention-capacity
+              dashboard_url: /monitor/pipeline

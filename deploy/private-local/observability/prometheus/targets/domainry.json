@@ -1,6 +1,6 @@
 [
   {
-    "targets": ["domainry-monitoring-server:8090"],
+    "targets": ["domainry-monitoring-server:8093"],
     "labels": {"service_name": "domainry-monitoring", "owner": "monitoring"}
   },
   {

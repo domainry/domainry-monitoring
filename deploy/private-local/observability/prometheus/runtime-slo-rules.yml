@@ -1,0 +1,111 @@
+groups:
+  - name: domainry-runtime-slo
+    interval: 30s
+    rules:
+      - alert: RuntimeHTTPErrorBudgetFastBurn
+        expr: |
+          (
+            sum(rate(domainry_runtime_http_requests_total{status_class="5xx",route!~"/live|/ready|/startup|/metrics"}[5m]))
+            / clamp_min(sum(rate(domainry_runtime_http_requests_total{route!~"/live|/ready|/startup|/metrics"}[5m])), 1)
+          ) > (14.4 * 0.001)
+          and
+          (
+            sum(rate(domainry_runtime_http_requests_total{status_class="5xx",route!~"/live|/ready|/startup|/metrics"}[1h]))
+            / clamp_min(sum(rate(domainry_runtime_http_requests_total{route!~"/live|/ready|/startup|/metrics"}[1h])), 1)
+          ) > (14.4 * 0.001)
+        for: 2m
+        labels: {severity: page, owner: runtime, slo: http_availability}
+        annotations:
+          summary: Runtime HTTP availability error budget is burning rapidly
+          runbook_url: docs/runbooks/runtime-slo.md#http-error-budget-burn
+          dashboard_url: /monitor/services?owner=runtime
+
+      - alert: RuntimeHTTPErrorBudgetSlowBurn
+        expr: |
+          (
+            sum(rate(domainry_runtime_http_requests_total{status_class="5xx",route!~"/live|/ready|/startup|/metrics"}[30m]))
+            / clamp_min(sum(rate(domainry_runtime_http_requests_total{route!~"/live|/ready|/startup|/metrics"}[30m])), 1)
+          ) > (6 * 0.001)
+          and
+          (
+            sum(rate(domainry_runtime_http_requests_total{status_class="5xx",route!~"/live|/ready|/startup|/metrics"}[6h]))
+            / clamp_min(sum(rate(domainry_runtime_http_requests_total{route!~"/live|/ready|/startup|/metrics"}[6h])), 1)
+          ) > (6 * 0.001)
+        for: 15m
+        labels: {severity: ticket, owner: runtime, slo: http_availability}
+        annotations:
+          summary: Runtime HTTP availability error budget is burning
+          runbook_url: docs/runbooks/runtime-slo.md#http-error-budget-burn
+          dashboard_url: /monitor/services?owner=runtime
+
+      - alert: RuntimeMigrationBlocked
+        expr: domainry_runtime_migration_compatible == 0 or domainry_runtime_migration_pending > 0
+        for: 5m
+        labels: {severity: page, owner: runtime}
+        annotations:
+          summary: Runtime migration compatibility is blocked
+          runbook_url: docs/runbooks/runtime-slo.md#migration-blocked
+          dashboard_url: /monitor/services?owner=runtime
+
+      - alert: RuntimeTelemetrySeriesDropped
+        expr: increase(domainry_runtime_telemetry_dropped_series_total[15m]) > 0
+        for: 5m
+        labels: {severity: ticket, owner: runtime}
+        annotations:
+          summary: Runtime dropped telemetry series after exhausting its cardinality budget
+          runbook_url: docs/runbooks/runtime-slo.md#telemetry-cardinality-drop
+          dashboard_url: /monitor/pipeline
+
+      - alert: RuntimeDatabasePoolWaitRising
+        expr: rate(domainry_runtime_db_pool_wait_duration_seconds_total[10m]) > 0.25
+        for: 10m
+        labels: {severity: ticket, owner: runtime}
+        annotations:
+          summary: Runtime database pool wait time is rising
+          runbook_url: docs/runbooks/runtime-slo.md#database-pool-saturation
+          dashboard_url: /monitor/capacity?owner=runtime&key=db_pool
+
+      - alert: RuntimePublicationHandoffDeadLetterGrowing
+        expr: increase(domainry_runtime_worker_owner_outcomes_total{owner="runtime_publication_outbox",outcome="dead_letter"}[15m]) > 0
+        for: 2m
+        labels: {severity: page, owner: runtime}
+        annotations:
+          summary: Runtime publication handoff dead-letter count is growing
+          runbook_url: docs/runbooks/runtime-slo.md#worker-retry-and-dead-letter
+          dashboard_url: /monitor/queues?owner=runtime
+
+      - alert: RuntimePublicationHandoffLeaseLost
+        expr: increase(domainry_runtime_worker_owner_outcomes_total{owner="runtime_publication_outbox",outcome="lease_lost"}[10m]) > 0
+        for: 2m
+        labels: {severity: page, owner: runtime}
+        annotations:
+          summary: Runtime publication handoff lost an execution lease
+          runbook_url: docs/runbooks/runtime-slo.md#worker-retry-and-dead-letter
+          dashboard_url: /monitor/queues?owner=runtime
+
+      - alert: RuntimePublicationHandoffRetryStorm
+        expr: rate(domainry_runtime_worker_owner_outcomes_total{owner="runtime_publication_outbox",outcome="retry"}[10m]) > 1
+        for: 10m
+        labels: {severity: ticket, owner: runtime}
+        annotations:
+          summary: Runtime publication handoff retry rate is elevated
+          runbook_url: docs/runbooks/runtime-slo.md#worker-retry-and-dead-letter
+          dashboard_url: /monitor/queues?owner=runtime
+
+      - alert: RuntimeBackupStale
+        expr: domainry_runtime_backup_age_seconds < 0 or domainry_runtime_backup_age_seconds > 86400
+        for: 15m
+        labels: {severity: page, owner: runtime}
+        annotations:
+          summary: Runtime verified backup evidence is missing or older than 24 hours
+          runbook_url: docs/runbooks/runtime-slo.md#backup-and-restore-evidence
+          dashboard_url: /monitor/services?owner=runtime
+
+      - alert: RuntimeRestoreDrillStale
+        expr: domainry_runtime_restore_drill_age_seconds < 0 or domainry_runtime_restore_drill_age_seconds > 2592000
+        for: 1h
+        labels: {severity: ticket, owner: runtime}
+        annotations:
+          summary: Runtime restore drill evidence is missing or older than 30 days
+          runbook_url: docs/runbooks/runtime-slo.md#backup-and-restore-evidence
+          dashboard_url: /monitor/services?owner=runtime

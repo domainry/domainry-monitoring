@@ -1,0 +1,21 @@
+{
+  "uid": "domainry-runtime-overview",
+  "title": "Domainry Runtime SLO Overview",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "tags": ["domainry", "runtime", "slo"],
+  "panels": [
+    {"title": "HTTP availability", "type": "stat", "targets": [{"expr": "1 - (sum(rate(domainry_runtime_http_requests_total{status_class=\"5xx\",route!~\"/live|/ready|/startup|/metrics\"}[5m])) / clamp_min(sum(rate(domainry_runtime_http_requests_total{route!~\"/live|/ready|/startup|/metrics\"}[5m])), 1))"}]},
+    {"title": "HTTP p95", "type": "timeseries", "targets": [{"expr": "histogram_quantile(0.95, sum by (le, route) (rate(domainry_runtime_http_request_duration_seconds_bucket[5m])))"}]},
+    {"title": "Database query p95", "type": "timeseries", "targets": [{"expr": "histogram_quantile(0.95, sum by (le, role, operation) (rate(domainry_runtime_db_query_duration_seconds_bucket[5m])))"}]},
+    {"title": "Database transaction outcomes", "type": "timeseries", "targets": [{"expr": "sum by (role, outcome) (rate(domainry_runtime_db_transaction_duration_seconds_count[5m]))"}]},
+    {"title": "Database pool", "type": "timeseries", "targets": [{"expr": "domainry_runtime_db_pool_connections"}, {"expr": "rate(domainry_runtime_db_pool_wait_duration_seconds_total[5m])"}]},
+    {"title": "Migration and recovery evidence", "type": "stat", "targets": [{"expr": "domainry_runtime_migration_compatible"}, {"expr": "domainry_runtime_migration_pending"}, {"expr": "domainry_runtime_backup_age_seconds"}, {"expr": "domainry_runtime_restore_drill_age_seconds"}]},
+    {"title": "Worker queue by owner", "type": "timeseries", "targets": [{"expr": "domainry_runtime_worker_owner_queue_depth"}, {"expr": "domainry_runtime_worker_owner_queue_lag_seconds"}]},
+    {"title": "Worker attempt failures by owner", "type": "timeseries", "targets": [{"expr": "sum by (owner, outcome) (rate(domainry_runtime_worker_owner_outcomes_total{outcome=~\"failed|retry|lease_lost\"}[5m]))"}]},
+    {"title": "Worker terminal outcomes by owner", "type": "timeseries", "targets": [{"expr": "sum by (owner, outcome) (rate(domainry_runtime_worker_owner_outcomes_total{outcome=~\"completed|dead_letter|quarantined|cancelled\"}[5m]))"}]},
+    {"title": "Connector latency", "type": "timeseries", "targets": [{"expr": "histogram_quantile(0.95, sum by (le, connector, outcome) (rate(domainry_runtime_connector_request_duration_seconds_bucket[5m])))"}]},
+    {"title": "Dropped telemetry series", "type": "timeseries", "targets": [{"expr": "increase(domainry_runtime_telemetry_dropped_series_total[15m])"}]}
+  ]
+}

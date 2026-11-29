@@ -22,6 +22,7 @@ import (
 	"github.com/domainry/domainry-monitoring/internal/infrastructure/observability/grafana"
 	"github.com/domainry/domainry-monitoring/internal/infrastructure/observability/loki"
 	"github.com/domainry/domainry-monitoring/internal/infrastructure/observability/prometheus"
+	"github.com/domainry/domainry-monitoring/internal/infrastructure/observability/selfmetrics"
 	"github.com/domainry/domainry-monitoring/internal/infrastructure/observability/tempo"
 )
 
@@ -48,12 +49,23 @@ func run() (runErr error) {
 		}
 		runErr = observability.Finish(context.Background(), nil, runErr)
 	}()
-	address := strings.TrimSpace(os.Getenv("ADDR"))
-	if address == "" {
-		address = ":8090"
+	publicAddress := strings.TrimSpace(os.Getenv("ADDR"))
+	if publicAddress == "" {
+		publicAddress = ":8090"
+	}
+	opsAddress := strings.TrimSpace(os.Getenv("MONITOR_OPS_ADDR"))
+	if opsAddress == "" {
+		opsAddress = ":8093"
+	}
+	if publicAddress == opsAddress {
+		return errors.New("Monitor public and ops listeners must use different addresses")
+	}
+	metrics := selfmetrics.New()
+	if err = observability.RegisterMetricsProvider(metrics); err != nil {
+		return err
 	}
 	startupFailure = logging.Failure{Stage: "module_assembly"}
-	queryService, err := openQueryService()
+	queryService, err := openQueryService(metrics)
 	if err != nil {
 		return err
 	}
@@ -93,31 +105,47 @@ func run() (runErr error) {
 	if err != nil {
 		return err
 	}
-	server := &http.Server{Addr: address, Handler: observability.Handler("public", handler.Routes()), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
+	publicServer := &http.Server{Addr: publicAddress, Handler: observability.Handler("public", metrics.HTTP(handler.Routes())), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
+	opsServer := &http.Server{Addr: opsAddress, Handler: observability.Handler("ops", http.NotFoundHandler()), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
 	startupFailure = logging.Failure{Stage: "listener_bind", Dependency: "public_listener"}
-	listener, err := net.Listen("tcp", address)
+	publicListener, err := net.Listen("tcp", publicAddress)
 	if err != nil {
 		return err
 	}
-	serveErr := make(chan error, 1)
-	go func() { serveErr <- server.Serve(listener) }()
+	startupFailure = logging.Failure{Stage: "listener_bind", Dependency: "ops_listener"}
+	opsListener, err := net.Listen("tcp", opsAddress)
+	if err != nil {
+		_ = publicListener.Close()
+		return err
+	}
+	type serverFailure struct {
+		listener string
+		err      error
+	}
+	serveErr := make(chan serverFailure, 2)
+	go func() { serveErr <- serverFailure{listener: "public", err: publicServer.Serve(publicListener)} }()
+	go func() { serveErr <- serverFailure{listener: "ops", err: opsServer.Serve(opsListener)} }()
 	started = true
-	observability.Started(lifecycle, map[string]any{"listener_group": "public"})
+	observability.Started(lifecycle, map[string]any{"listener_groups": []string{"public", "ops"}})
+	shutdown := func() error {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		return errors.Join(publicServer.Shutdown(ctx), opsServer.Shutdown(ctx))
+	}
 	select {
 	case <-lifecycle.Done():
 		observability.Stopping(context.Background(), map[string]any{"reason": "signal"})
-		shutdown, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		return server.Shutdown(shutdown)
-	case err := <-serveErr:
-		if errors.Is(err, http.ErrServerClosed) {
-			return nil
+		return shutdown()
+	case failure := <-serveErr:
+		shutdownErr := shutdown()
+		if errors.Is(failure.err, http.ErrServerClosed) {
+			return shutdownErr
 		}
-		return err
+		return errors.Join(errors.New("Monitor "+failure.listener+" listener stopped"), failure.err, shutdownErr)
 	}
 }
 
-func openQueryService() (*monitoringapplication.QueryService, error) {
+func openQueryService(metrics *selfmetrics.Collector) (*monitoringapplication.QueryService, error) {
 	prometheusClient, err := prometheus.NewClient(prometheus.Config{Endpoint: firstNonEmpty(os.Getenv("PROMETHEUS_ORIGIN"), "http://127.0.0.1:9090")})
 	if err != nil {
 		return nil, err
@@ -149,7 +177,8 @@ func openQueryService() (*monitoringapplication.QueryService, error) {
 		return nil, err
 	}
 	return monitoringapplication.NewQueryService(monitoringapplication.QueryDependencies{
-		Metrics: prometheusClient, Alerts: alertmanagerClient, Traces: tempoClient, Logs: lokiClient, Links: links,
+		Metrics: metrics.MetricReader(prometheusClient), Alerts: metrics.AlertReader(alertmanagerClient),
+		Traces: metrics.TraceReader(tempoClient), Logs: metrics.LogReader(lokiClient), Links: links,
 	})
 }
 

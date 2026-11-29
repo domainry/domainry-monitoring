@@ -17,6 +17,7 @@ services:
     restart: unless-stopped
     environment:
       ADDR: ":8090"
+      MONITOR_OPS_ADDR: ":8093"
       PROMETHEUS_ORIGIN: http://prometheus:9090
       ALERTMANAGER_ORIGIN: http://alertmanager:9093
       TEMPO_ORIGIN: http://tempo:3200
@@ -54,6 +55,7 @@ services:
     volumes:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./prometheus/rules.yml:/etc/prometheus/rules.yml:ro
+      - ./prometheus/runtime-slo-rules.yml:/etc/prometheus/runtime-slo-rules.yml:ro
       - ./prometheus/targets:/etc/prometheus/targets:ro
       - prometheus-data:/prometheus
     ports:

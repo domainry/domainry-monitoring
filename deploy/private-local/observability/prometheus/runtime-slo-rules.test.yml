@@ -1,0 +1,45 @@
+rule_files:
+  - runtime-slo-rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'domainry_runtime_http_requests_total{status_class="5xx",route="/api/orders"}'
+        values: '0+2x70'
+      - series: 'domainry_runtime_http_requests_total{status_class="2xx",route="/api/orders"}'
+        values: '0+100x70'
+    alert_rule_test:
+      - eval_time: 65m
+        alertname: RuntimeHTTPErrorBudgetFastBurn
+        exp_alerts:
+          - exp_labels:
+              alertname: RuntimeHTTPErrorBudgetFastBurn
+              owner: runtime
+              severity: page
+              slo: http_availability
+            exp_annotations:
+              summary: Runtime HTTP availability error budget is burning rapidly
+              runbook_url: docs/runbooks/runtime-slo.md#http-error-budget-burn
+              dashboard_url: /monitor/services?owner=runtime
+
+  - interval: 1m
+    input_series:
+      - series: 'domainry_runtime_migration_compatible{instance="runtime:8083"}'
+        values: '0x10'
+      - series: 'domainry_runtime_migration_pending{instance="runtime:8083"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: RuntimeMigrationBlocked
+        exp_alerts:
+          - exp_labels:
+              alertname: RuntimeMigrationBlocked
+              instance: runtime:8083
+              owner: runtime
+              severity: page
+            exp_annotations:
+              summary: Runtime migration compatibility is blocked
+              runbook_url: docs/runbooks/runtime-slo.md#migration-blocked
+              dashboard_url: /monitor/services?owner=runtime

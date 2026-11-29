@@ -11,6 +11,7 @@ storage:
 
 rule_files:
   - /etc/prometheus/rules.yml
+  - /etc/prometheus/runtime-slo-rules.yml
 
 alerting:
   alertmanagers:

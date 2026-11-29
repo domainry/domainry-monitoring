@@ -7,6 +7,7 @@ network only to scrape and collect telemetry.
 ## Topology
 
 - Domainry Monitor Server: `http://127.0.0.1:8090`
+- Domainry Monitor ops listener: internal-only `domainry-monitoring-server:8093`
 - Grafana expert console: `http://127.0.0.1:3000`
 - Prometheus: `http://127.0.0.1:9090`
 - Alertmanager: `http://127.0.0.1:9093`
@@ -64,6 +65,9 @@ docker compose config --quiet
 docker run --rm -v "$PWD/prometheus:/etc/prometheus:ro" \
   -w /etc/prometheus --entrypoint promtool \
   prom/prometheus:v3.15.1 test rules rules.test.yml
+docker run --rm -v "$PWD/prometheus:/etc/prometheus:ro" \
+  -w /etc/prometheus --entrypoint promtool \
+  prom/prometheus:v3.15.1 test rules runtime-slo-rules.test.yml
 ```
 
 Rule loading is not the alert acceptance gate. Before production use, trigger
