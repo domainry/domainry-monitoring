@@ -95,6 +95,9 @@ docker run --rm -v "$PWD/prometheus:/etc/prometheus:ro" \
 docker run --rm -v "$PWD/prometheus:/etc/prometheus:ro" \
   -w /etc/prometheus --entrypoint promtool \
   prom/prometheus:v3.15.1 test rules lifecycle-rules.test.yml
+docker run --rm -v "$PWD/prometheus:/etc/prometheus:ro" \
+  -w /etc/prometheus --entrypoint promtool \
+  prom/prometheus:v3.15.1 test rules metadata-rules.test.yml
 ```
 
 Rule loading is not the alert acceptance gate. Before production use, trigger

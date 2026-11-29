@@ -21,6 +21,7 @@ rule_files:
   - /etc/prometheus/report-rules.yml
   - /etc/prometheus/audit-rules.yml
   - /etc/prometheus/lifecycle-rules.yml
+  - /etc/prometheus/metadata-rules.yml
 
 alerting:
   alertmanagers:

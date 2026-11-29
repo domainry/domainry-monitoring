@@ -77,6 +77,11 @@ real cleanup worker slot, durable recovery backlog, five-minute terminal SLO,
 and active legal-hold context. Legal holds are displayed as governance facts;
 their existence alone does not page an operator.
 
+`metadata-rules.yml` and `docs/runbooks/metadata-projection.md` cover catalog
+lag backed by a newer immutable version, exact current/version integrity drift,
+and failures at real source-snapshot or localized-text projection boundaries.
+Static definition age is not treated as lag.
+
 ## Source layout
 
 - `module`: thin embedded topology facade.

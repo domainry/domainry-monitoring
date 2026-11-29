@@ -1,0 +1,47 @@
+groups:
+  - name: domainry-metadata-projection-health
+    interval: 15s
+    rules:
+      - alert: DomainryMetadataProjectionLagNotConverging
+        expr: domainry_owner_queue_state{owner="metadata",key="projection_lag",state="not_converging"} == 1
+        for: 5m
+        labels: {severity: critical, owner: metadata}
+        annotations:
+          summary: Metadata projection is behind immutable history
+          description: At least one active catalog row has a newer immutable definition version that is not current; old timestamps alone never trigger this alert.
+          runbook_url: docs/runbooks/metadata-projection.md#projection-lag
+          dashboard_url: /monitor/queues?owner=metadata&key=projection_lag
+      - alert: DomainryMetadataProjectionIntegrityDrift
+        expr: domainry_owner_dependency_state{owner="metadata",key="projection_integrity",required="true",state="degraded"} == 1
+        for: 2m
+        labels: {severity: critical, owner: metadata}
+        annotations:
+          summary: Metadata catalog has drifted from immutable history
+          description: A current catalog row no longer matches its immutable version identity, schema, hash, or stored content; repair the source projection instead of editing shared tables.
+          runbook_url: docs/runbooks/metadata-projection.md#catalog-integrity-drift
+          dashboard_url: /monitor/services?owner=metadata
+      - alert: DomainryMetadataProjectionPersistenceDegraded
+        expr: domainry_owner_dependency_state{owner="metadata",key="persistence",required="true",state="degraded"} == 1
+        for: 2m
+        labels: {severity: critical, owner: metadata}
+        annotations:
+          summary: Metadata projection persistence is degraded
+          description: More than 1% of recent source-snapshot or localized-text projection calls failed; the last committed catalog may still be readable.
+          runbook_url: docs/runbooks/metadata-projection.md#projection-failures
+          dashboard_url: /monitor/services?owner=metadata
+      - alert: DomainryMetadataProjectionSuccessSLOBreached
+        expr: |
+          (
+            domainry_owner_slo_bad{owner="metadata",key="projection_success"}
+            /
+            clamp_min(domainry_owner_slo_total{owner="metadata",key="projection_success"}, 1)
+          ) > 0.01
+          and on(instance, job, owner, key)
+          domainry_owner_slo_total{owner="metadata",key="projection_success"} >= 1
+        for: 2m
+        labels: {severity: critical, owner: metadata}
+        annotations:
+          summary: Metadata projection success is below its 99% objective
+          description: At least one real projection boundary failed in the five-minute window; inspect the source-owner and database trace before retrying.
+          runbook_url: docs/runbooks/metadata-projection.md#projection-failures
+          dashboard_url: /monitor/services?owner=metadata

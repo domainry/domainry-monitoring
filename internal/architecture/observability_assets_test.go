@@ -415,6 +415,44 @@ func TestMonitorOwnsLifecycleAlertsAndRunbook(t *testing.T) {
 	}
 }
 
+func TestMonitorOwnsMetadataAlertsAndRunbook(t *testing.T) {
+	_, source, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("resolve architecture test source")
+	}
+	root := filepath.Clean(filepath.Join(filepath.Dir(source), "../.."))
+	rules, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/prometheus/metadata-rules.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(rules)
+	for _, required := range []string{
+		"DomainryMetadataProjectionLagNotConverging", "DomainryMetadataProjectionIntegrityDrift",
+		"DomainryMetadataProjectionPersistenceDegraded", "DomainryMetadataProjectionSuccessSLOBreached",
+		"docs/runbooks/metadata-projection.md#projection-lag", "docs/runbooks/metadata-projection.md#catalog-integrity-drift",
+	} {
+		if !strings.Contains(text, required) {
+			t.Fatalf("Metadata alert assets are missing %q", required)
+		}
+	}
+	for _, forbidden := range []string{"workspace_id", "user_id", "resource_key", "source_id", "version_id", "schema_hash", "payload"} {
+		if strings.Contains(strings.ToLower(text), forbidden) {
+			t.Fatalf("Metadata alert rules contain high-cardinality label %q", forbidden)
+		}
+	}
+	prometheus, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/prometheus/prometheus.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	compose, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/docker-compose.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(prometheus), "/etc/prometheus/metadata-rules.yml") || !strings.Contains(string(compose), "./prometheus/metadata-rules.yml:/etc/prometheus/metadata-rules.yml:ro") {
+		t.Fatal("Prometheus does not load the Monitor-owned Metadata rules")
+	}
+}
+
 func TestOTelTraceEgressIsFailClosedAndOwnerEvidenceIsInterlinked(t *testing.T) {
 	_, source, _, ok := runtime.Caller(0)
 	if !ok {
