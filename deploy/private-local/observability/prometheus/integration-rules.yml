@@ -1,0 +1,90 @@
+groups:
+  - name: domainry-integration-capacity
+    interval: 15s
+    rules:
+      - alert: DomainryIntegrationGlobalRateWarning
+        expr: domainry_owner_capacity_utilization_ratio{owner="integration",key="global_rate"} >= 0.80
+        for: 5m
+        labels: {severity: warning, owner: integration}
+        annotations:
+          summary: Integration dispatch rate is above 80% of its local limit
+          description: Integration is approaching the exact 20,000-per-minute global admission ceiling used by Provider task claims.
+          runbook_url: docs/runbooks/integration-provider.md#global-rate-admission
+          dashboard_url: /monitor/capacity?owner=integration&key=global_rate
+      - alert: DomainryIntegrationGlobalRateCritical
+        expr: domainry_owner_capacity_utilization_ratio{owner="integration",key="global_rate"} >= 0.95
+        for: 2m
+        labels: {severity: critical, owner: integration}
+        annotations:
+          summary: Integration dispatch rate is nearly exhausted
+          description: The current global Provider dispatch window has less than 5% admission headroom.
+          runbook_url: docs/runbooks/integration-provider.md#global-rate-admission
+          dashboard_url: /monitor/capacity?owner=integration&key=global_rate
+      - alert: DomainryIntegrationProviderQuotaCritical
+        expr: domainry_owner_capacity_utilization_ratio{owner="integration",key="provider_quota"} >= 0.90
+        for: 2m
+        labels: {severity: critical, owner: integration}
+        annotations:
+          summary: Integration official provider quota is above 90%
+          description: The hottest matched official provider quota window is close to or above its upstream limit.
+          runbook_url: docs/runbooks/integration-provider.md#official-provider-quota
+          dashboard_url: /monitor/capacity?owner=integration&key=provider_quota
+      - alert: DomainryIntegrationProviderQuotaUnknown
+        expr: domainry_owner_signal_availability{owner="integration",kind="capacity",key="provider_quota",availability="unknown"} == 1
+        for: 10m
+        labels: {severity: warning, owner: integration}
+        annotations:
+          summary: Integration official provider quota is unknown
+          description: Official quota monitoring is configured but unavailable or has no safely paired usage and limit observation.
+          runbook_url: docs/runbooks/integration-provider.md#official-provider-quota
+          dashboard_url: /monitor/capacity?owner=integration&key=provider_quota
+      - alert: DomainryIntegrationWorkerSlotsExhausted
+        expr: |
+          domainry_owner_capacity_current{owner="integration",key="worker_slots"}
+          >=
+          domainry_owner_capacity_limit{owner="integration",key="worker_slots"} > 0
+        for: 2m
+        labels: {severity: critical, owner: integration}
+        annotations:
+          summary: All Integration Provider execution slots are occupied
+          description: Live Provider task leases have reached the bounded execution pool for the active topology.
+          runbook_url: docs/runbooks/integration-provider.md#provider-worker-capacity
+          dashboard_url: /monitor/capacity?owner=integration&key=worker_slots
+
+  - name: domainry-integration-provider-health
+    interval: 15s
+    rules:
+      - alert: DomainryIntegrationProviderRunQueueStalled
+        expr: domainry_owner_queue_state{owner="integration",key="provider_run",state="not_converging"} == 1
+        for: 5m
+        labels: {severity: critical, owner: integration}
+        annotations:
+          summary: Integration Provider run queue is not converging
+          description: Provider work has an expired processing lease or dead-lettered run; inspect queue age and exact failure traces.
+          runbook_url: docs/runbooks/integration-provider.md#provider-run-queue
+          dashboard_url: /monitor/queues?owner=integration&key=provider_run
+      - alert: DomainryIntegrationProviderDegraded
+        expr: domainry_owner_dependency_state{owner="integration",key="provider",required="true",state="degraded"} == 1
+        for: 2m
+        labels: {severity: warning, owner: integration}
+        annotations:
+          summary: Integration Provider outcomes are degraded
+          description: Recent Provider deliveries include failures or verified 429/rate-limit outcomes, or durable runs are dead-lettered.
+          runbook_url: docs/runbooks/integration-provider.md#provider-outcomes-and-rate-limits
+          dashboard_url: /monitor/services?owner=integration
+      - alert: DomainryIntegrationProviderDeliverySLOBreached
+        expr: |
+          (
+            domainry_owner_slo_bad{owner="integration",key="provider_delivery"}
+            /
+            clamp_min(domainry_owner_slo_total{owner="integration",key="provider_delivery"}, 1)
+          ) > 0.01
+          and on(instance, job, owner, key)
+          domainry_owner_slo_total{owner="integration",key="provider_delivery"} >= 20
+        for: 5m
+        labels: {severity: warning, owner: integration}
+        annotations:
+          summary: Integration Provider delivery is below its 99% objective
+          description: More than 1% of at least 20 recent terminal Provider invocations failed.
+          runbook_url: docs/runbooks/integration-provider.md#provider-delivery-slo
+          dashboard_url: /monitor/services?owner=integration

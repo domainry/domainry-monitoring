@@ -111,6 +111,44 @@ func TestMonitorOwnsAgentAlertsAndRunbook(t *testing.T) {
 	}
 }
 
+func TestMonitorOwnsIntegrationAlertsAndRunbook(t *testing.T) {
+	_, source, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("resolve architecture test source")
+	}
+	root := filepath.Clean(filepath.Join(filepath.Dir(source), "../.."))
+	rules, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/prometheus/integration-rules.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(rules)
+	for _, required := range []string{
+		"DomainryIntegrationGlobalRateCritical", "DomainryIntegrationProviderQuotaUnknown", "DomainryIntegrationWorkerSlotsExhausted",
+		"DomainryIntegrationProviderRunQueueStalled", "DomainryIntegrationProviderDegraded", "DomainryIntegrationProviderDeliverySLOBreached",
+		"docs/runbooks/integration-provider.md#global-rate-admission", "docs/runbooks/integration-provider.md#provider-run-queue",
+	} {
+		if !strings.Contains(text, required) {
+			t.Fatalf("Integration alert assets are missing %q", required)
+		}
+	}
+	for _, forbidden := range []string{"workspace_id", "user_id", "connection_id", "invocation_id", "run_id"} {
+		if strings.Contains(strings.ToLower(text), forbidden) {
+			t.Fatalf("Integration alert rules contain high-cardinality label %q", forbidden)
+		}
+	}
+	prometheus, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/prometheus/prometheus.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	compose, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/docker-compose.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(prometheus), "/etc/prometheus/integration-rules.yml") || !strings.Contains(string(compose), "./prometheus/integration-rules.yml:/etc/prometheus/integration-rules.yml:ro") {
+		t.Fatal("Prometheus does not load the Monitor-owned Integration rules")
+	}
+}
+
 func TestOTelTraceEgressIsFailClosedAndOwnerEvidenceIsInterlinked(t *testing.T) {
 	_, source, _, ok := runtime.Caller(0)
 	if !ok {
