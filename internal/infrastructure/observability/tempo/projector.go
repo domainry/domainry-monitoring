@@ -9,11 +9,12 @@ import (
 	"strings"
 	"time"
 
+	monitoringcontract "github.com/domainry/domainry-monitoring-sdk/contract"
 	monitoring "github.com/domainry/domainry-monitoring/internal/application/monitoring"
 )
 
 var safeSpanAttributes = map[string]struct{}{
-	"domainry.owner": {}, "domainry.module": {}, "domainry.operation.key": {}, "domainry.operation.kind": {}, "domainry.span.kind": {}, "domainry.outcome": {}, "domainry.execution_id": {},
+	"domainry.owner": {}, "domainry.module": {}, "domainry.operation.key": {}, "domainry.operation.kind": {}, "domainry.span.kind": {}, "domainry.outcome": {}, "domainry.execution_id": {}, "domainry.content.reference": {}, "domainry.step": {},
 	"domainry.error.code": {}, "domainry.error.kind": {}, "domainry.attempt": {}, "domainry.queue.wait_ms": {}, "domainry.tool.name": {}, "domainry.finish_reason": {}, "domainry.evaluation.summary": {},
 	"domainry.gen_ai.first_token_ms": {}, "domainry.gen_ai.cost": {}, "gen_ai.system": {}, "gen_ai.operation.name": {}, "gen_ai.request.model": {}, "gen_ai.response.model": {}, "gen_ai.usage.input_tokens": {}, "gen_ai.usage.output_tokens": {}, "gen_ai.usage.total_tokens": {}, "gen_ai.usage.cost_usd": {},
 	"http.request.method": {}, "http.route": {}, "http.response.status_code": {}, "server.address": {}, "server.port": {},
@@ -49,6 +50,7 @@ func projectTrace(traceID string, response traceResponse) (monitoring.ExecutionT
 					Owner: stringValue(attributes["domainry.owner"]), Module: stringValue(attributes["domainry.module"]),
 					Name: boundedText(raw.Name, 256), Kind: normalizedKind(raw.Kind), Status: wireStatus(raw.Status.Code),
 					StartedAt: time.Unix(0, started).UTC(), DurationMillis: float64(ended-started) / float64(time.Millisecond), Attributes: attributes,
+					DetailSelector: traceDetailSelector(attributes),
 				}
 				spans = append(spans, span)
 				if startNano == 0 || started < startNano {
@@ -123,6 +125,27 @@ func projectTrace(traceID string, response traceResponse) (monitoring.ExecutionT
 		StartedAt: time.Unix(0, startNano).UTC(), EndedAt: time.Unix(0, endNano).UTC(), DurationMillis: float64(endNano-startNano) / float64(time.Millisecond),
 		Status: status, Spans: spans, CriticalPathSpanIDs: criticalPath(root.SpanID, spans), LinkedExecutions: uniqueLinks(links),
 	}, nil
+}
+
+func traceDetailSelector(attributes map[string]any) *monitoringcontract.TraceDetailRequest {
+	request := monitoringcontract.TraceDetailRequest{
+		ContractVersion: monitoringcontract.TraceDetailContractVersion,
+		Owner:           stringValue(attributes["domainry.owner"]), OwnerExecutionID: stringValue(attributes["domainry.execution_id"]),
+		ContentReference: stringValue(attributes["domainry.content.reference"]), SpanKind: stringValue(attributes["domainry.span.kind"]),
+		OperationKey: stringValue(attributes["domainry.operation.key"]),
+	}
+	if attempt, ok := attributes["domainry.attempt"].(int64); ok {
+		value := int(attempt)
+		request.Attempt = &value
+	}
+	if step, ok := attributes["domainry.step"].(int64); ok {
+		value := int(step)
+		request.Step = &value
+	}
+	if request.Validate() != nil {
+		return nil
+	}
+	return &request
 }
 
 func criticalPath(rootID string, spans []monitoring.ExecutionSpan) []string {

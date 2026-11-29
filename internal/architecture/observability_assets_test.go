@@ -719,7 +719,7 @@ func TestOTelTraceEgressIsFailClosedAndOwnerEvidenceIsInterlinked(t *testing.T) 
 		t.Fatal("Collector sanitize and event-drop policies must fail closed")
 	}
 	for _, required := range []string{
-		"domainry.span.kind", "domainry.attempt", "domainry.tool.name", "domainry.finish_reason", "domainry.evaluation.summary",
+		"domainry.span.kind", "domainry.content.reference", "domainry.step", "domainry.attempt", "domainry.tool.name", "domainry.finish_reason", "domainry.evaluation.summary",
 		"domainry.gen_ai.first_token_ms", "gen_ai.system", "gen_ai.request.model", "gen_ai.response.model",
 		"gen_ai.usage.input_tokens", "gen_ai.usage.output_tokens", "gen_ai.usage.total_tokens", "gen_ai.usage.cost_usd",
 	} {

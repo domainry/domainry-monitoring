@@ -1,6 +1,10 @@
 package monitoring
 
-import "time"
+import (
+	"time"
+
+	monitoringcontract "github.com/domainry/domainry-monitoring-sdk/contract"
+)
 
 type TraceStatus string
 
@@ -62,18 +66,19 @@ type ExecutionTrace struct {
 }
 
 type ExecutionSpan struct {
-	SpanID            string         `json:"span_id"`
-	ParentSpanID      string         `json:"parent_span_id,omitempty"`
-	Service           string         `json:"service"`
-	Owner             string         `json:"owner,omitempty"`
-	Module            string         `json:"module,omitempty"`
-	Name              string         `json:"name"`
-	Kind              string         `json:"kind"`
-	Status            TraceStatus    `json:"status"`
-	StartedAt         time.Time      `json:"started_at"`
-	StartOffsetMillis float64        `json:"start_offset_ms"`
-	DurationMillis    float64        `json:"duration_ms"`
-	Attributes        map[string]any `json:"attributes"`
+	SpanID            string                                 `json:"span_id"`
+	ParentSpanID      string                                 `json:"parent_span_id,omitempty"`
+	Service           string                                 `json:"service"`
+	Owner             string                                 `json:"owner,omitempty"`
+	Module            string                                 `json:"module,omitempty"`
+	Name              string                                 `json:"name"`
+	Kind              string                                 `json:"kind"`
+	Status            TraceStatus                            `json:"status"`
+	StartedAt         time.Time                              `json:"started_at"`
+	StartOffsetMillis float64                                `json:"start_offset_ms"`
+	DurationMillis    float64                                `json:"duration_ms"`
+	Attributes        map[string]any                         `json:"attributes"`
+	DetailSelector    *monitoringcontract.TraceDetailRequest `json:"detail_selector,omitempty"`
 }
 
 type ExecutionLink struct {
