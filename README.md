@@ -72,6 +72,11 @@ event storage and append failures. Archive, retention cleanup, purge, and legal
 holds remain Lifecycle-owned and are intentionally not duplicated as Audit
 queues.
 
+`lifecycle-rules.yml` and `docs/runbooks/lifecycle-cleanup.md` cover the one
+real cleanup worker slot, durable recovery backlog, five-minute terminal SLO,
+and active legal-hold context. Legal holds are displayed as governance facts;
+their existence alone does not page an operator.
+
 ## Source layout
 
 - `module`: thin embedded topology facade.

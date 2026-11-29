@@ -377,6 +377,44 @@ func TestMonitorOwnsAuditAlertsAndRunbook(t *testing.T) {
 	}
 }
 
+func TestMonitorOwnsLifecycleAlertsAndRunbook(t *testing.T) {
+	_, source, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("resolve architecture test source")
+	}
+	root := filepath.Clean(filepath.Join(filepath.Dir(source), "../.."))
+	rules, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/prometheus/lifecycle-rules.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(rules)
+	for _, required := range []string{
+		"DomainryLifecycleWorkerSlotsExhausted", "DomainryLifecycleWorkerUnavailable", "DomainryLifecycleCleanupQueueNotConverging",
+		"DomainryLifecycleCleanupQueueGrowing", "DomainryLifecycleCleanupCompletionSLOBreached",
+		"docs/runbooks/lifecycle-cleanup.md#cleanup-worker-capacity", "docs/runbooks/lifecycle-cleanup.md#cleanup-recovery-queue",
+	} {
+		if !strings.Contains(text, required) {
+			t.Fatalf("Lifecycle alert assets are missing %q", required)
+		}
+	}
+	for _, forbidden := range []string{"workspace_id", "user_id", "job_id", "policy_key", "resource_id", "lease_owner", "fencing_token", "hold_id"} {
+		if strings.Contains(strings.ToLower(text), forbidden) {
+			t.Fatalf("Lifecycle alert rules contain high-cardinality label %q", forbidden)
+		}
+	}
+	prometheus, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/prometheus/prometheus.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	compose, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/docker-compose.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(prometheus), "/etc/prometheus/lifecycle-rules.yml") || !strings.Contains(string(compose), "./prometheus/lifecycle-rules.yml:/etc/prometheus/lifecycle-rules.yml:ro") {
+		t.Fatal("Prometheus does not load the Monitor-owned Lifecycle rules")
+	}
+}
+
 func TestOTelTraceEgressIsFailClosedAndOwnerEvidenceIsInterlinked(t *testing.T) {
 	_, source, _, ok := runtime.Caller(0)
 	if !ok {

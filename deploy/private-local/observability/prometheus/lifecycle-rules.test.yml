@@ -1,0 +1,119 @@
+rule_files:
+  - lifecycle-rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'domainry_owner_capacity_current{owner="lifecycle",key="worker_slots",unit="workers",instance="runtime:8083",job="domainry-targets"}'
+        values: '1x6'
+      - series: 'domainry_owner_capacity_limit{owner="lifecycle",key="worker_slots",unit="workers",instance="runtime:8083",job="domainry-targets"}'
+        values: '1x6'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: DomainryLifecycleWorkerSlotsExhausted
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryLifecycleWorkerSlotsExhausted
+              instance: runtime:8083
+              job: domainry-targets
+              key: worker_slots
+              owner: lifecycle
+              severity: critical
+              unit: workers
+            exp_annotations:
+              summary: Lifecycle cleanup worker is occupied
+              description: The single serial cleanup tick has occupied the only real worker slot for at least two minutes; batch and job limits are not additional concurrency.
+              runbook_url: docs/runbooks/lifecycle-cleanup.md#cleanup-worker-capacity
+              dashboard_url: /monitor/capacity?owner=lifecycle&key=worker_slots
+
+  - interval: 1m
+    input_series:
+      - series: 'domainry_owner_signal_availability{owner="lifecycle",kind="capacity",key="worker_slots",availability="unknown",instance="runtime:8083",job="domainry-targets"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: DomainryLifecycleWorkerUnavailable
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryLifecycleWorkerUnavailable
+              availability: unknown
+              instance: runtime:8083
+              job: domainry-targets
+              key: worker_slots
+              kind: capacity
+              owner: lifecycle
+              severity: critical
+            exp_annotations:
+              summary: Lifecycle cleanup worker capacity is unknown
+              description: The configured five-minute cleanup loop has not completed a fresh tick, so zero usage must not be interpreted as free capacity.
+              runbook_url: docs/runbooks/lifecycle-cleanup.md#cleanup-worker-capacity
+              dashboard_url: /monitor/capacity?owner=lifecycle&key=worker_slots
+
+  - interval: 1m
+    input_series:
+      - series: 'domainry_owner_queue_state{owner="lifecycle",key="cleanup",state="not_converging",instance="runtime:8083",job="domainry-targets"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: DomainryLifecycleCleanupQueueNotConverging
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryLifecycleCleanupQueueNotConverging
+              instance: runtime:8083
+              job: domainry-targets
+              key: cleanup
+              owner: lifecycle
+              severity: critical
+              state: not_converging
+            exp_annotations:
+              summary: Lifecycle cleanup recovery is not converging
+              description: A cleanup job is failed or its running lease expired; inspect the oldest cleanup trace and legal-hold decision before retrying.
+              runbook_url: docs/runbooks/lifecycle-cleanup.md#cleanup-recovery-queue
+              dashboard_url: /monitor/queues?owner=lifecycle&key=cleanup
+
+  - interval: 1m
+    input_series:
+      - series: 'domainry_owner_queue_state{owner="lifecycle",key="cleanup",state="growing",instance="runtime:8083",job="domainry-targets"}'
+        values: '1x15'
+    alert_rule_test:
+      - eval_time: 11m
+        alertname: DomainryLifecycleCleanupQueueGrowing
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryLifecycleCleanupQueueGrowing
+              instance: runtime:8083
+              job: domainry-targets
+              key: cleanup
+              owner: lifecycle
+              severity: warning
+              state: growing
+            exp_annotations:
+              summary: Lifecycle cleanup recovery is growing
+              description: Five-minute durable cleanup arrivals exceed terminal completions while recoverable work remains.
+              runbook_url: docs/runbooks/lifecycle-cleanup.md#cleanup-recovery-queue
+              dashboard_url: /monitor/queues?owner=lifecycle&key=cleanup
+
+  - interval: 1m
+    input_series:
+      - series: 'domainry_owner_slo_bad{owner="lifecycle",key="cleanup_completion",instance="runtime:8083",job="domainry-targets"}'
+        values: '2x12'
+      - series: 'domainry_owner_slo_total{owner="lifecycle",key="cleanup_completion",instance="runtime:8083",job="domainry-targets"}'
+        values: '100x12'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: DomainryLifecycleCleanupCompletionSLOBreached
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryLifecycleCleanupCompletionSLOBreached
+              instance: runtime:8083
+              job: domainry-targets
+              key: cleanup_completion
+              owner: lifecycle
+              severity: warning
+            exp_annotations:
+              summary: Lifecycle cleanup completion is below its 99% objective
+              description: More than 1% of at least 20 recent durable cleanup terminal outcomes failed instead of succeeding.
+              runbook_url: docs/runbooks/lifecycle-cleanup.md#cleanup-completion-slo
+              dashboard_url: /monitor/services?owner=lifecycle

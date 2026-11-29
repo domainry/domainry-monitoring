@@ -64,6 +64,7 @@ services:
       - ./prometheus/data-exchange-rules.yml:/etc/prometheus/data-exchange-rules.yml:ro
       - ./prometheus/report-rules.yml:/etc/prometheus/report-rules.yml:ro
       - ./prometheus/audit-rules.yml:/etc/prometheus/audit-rules.yml:ro
+      - ./prometheus/lifecycle-rules.yml:/etc/prometheus/lifecycle-rules.yml:ro
       - ./prometheus/targets:/etc/prometheus/targets:ro
       - prometheus-data:/prometheus
     ports:
