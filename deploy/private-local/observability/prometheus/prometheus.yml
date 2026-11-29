@@ -26,6 +26,7 @@ rule_files:
   - /etc/prometheus/library-rules.yml
   - /etc/prometheus/delivery-rules.yml
   - /etc/prometheus/im-rules.yml
+  - /etc/prometheus/evaluation-rules.yml
 
 alerting:
   alertmanagers:

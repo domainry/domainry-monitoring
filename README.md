@@ -106,6 +106,12 @@ connections remain visible without a fabricated ceiling. IM has no server-side
 send queue or external delivery Provider, while login/session and attachment
 storage remain owned by Identity and Knowledge respectively.
 
+`evaluation-rules.yml` and `docs/runbooks/evaluation-runs.md` cover the one
+sequential attempt slot, frozen suite-wide model/cost budgets, in-memory run
+plan, attempt outcomes, and the Tempo run/attempt/model-call tree. Evaluation
+is currently an exclusive-output CLI, so Monitor does not register a fake
+always-on target before a real Runtime or service host owns its lifecycle.
+
 ## Source layout
 
 - `module`: thin embedded topology facade.

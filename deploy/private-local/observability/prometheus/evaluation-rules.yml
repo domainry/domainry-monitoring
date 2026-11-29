@@ -1,0 +1,69 @@
+groups:
+  - name: domainry-evaluation-budget
+    interval: 15s
+    rules:
+      - alert: DomainryEvaluationModelCallBudgetCritical
+        expr: domainry_owner_capacity_utilization_ratio{owner="evaluation",key="model_call_budget"} >= 0.90
+        for: 2m
+        labels: {severity: warning, owner: evaluation}
+        annotations:
+          summary: Evaluation model-call budget is above 90%
+          description: Completed attempts have consumed at least 90% of the exact frozen suite-wide model-call budget.
+          runbook_url: docs/runbooks/evaluation-runs.md#model-call-and-cost-budgets
+          dashboard_url: /monitor/capacity?owner=evaluation&key=model_call_budget
+      - alert: DomainryEvaluationCostBudgetCritical
+        expr: domainry_owner_capacity_utilization_ratio{owner="evaluation",key="cost_budget"} >= 0.90
+        for: 2m
+        labels: {severity: warning, owner: evaluation}
+        annotations:
+          summary: Evaluation cost budget is above 90%
+          description: Completed attempts have consumed at least 90% of the exact frozen suite-wide cost ceiling.
+          runbook_url: docs/runbooks/evaluation-runs.md#model-call-and-cost-budgets
+          dashboard_url: /monitor/capacity?owner=evaluation&key=cost_budget
+
+  - name: domainry-evaluation-run-health
+    interval: 15s
+    rules:
+      - alert: DomainryEvaluationRunPlanNotConverging
+        expr: domainry_owner_queue_state{owner="evaluation",key="run_plan",state="not_converging"} == 1
+        for: 1m
+        labels: {severity: critical, owner: evaluation}
+        annotations:
+          summary: Evaluation in-memory run plan aborted
+          description: The sequential CLI exited with planned attempts remaining; the plan cannot resume because it is intentionally not durable.
+          runbook_url: docs/runbooks/evaluation-runs.md#in-memory-run-plan
+          dashboard_url: /monitor/queues?owner=evaluation&key=run_plan
+      - alert: DomainryEvaluationRunOutcomesDegraded
+        expr: domainry_owner_dependency_state{owner="evaluation",key="run_outcomes",required="true",state="degraded"} == 1
+        for: 1m
+        labels: {severity: warning, owner: evaluation}
+        annotations:
+          summary: Evaluation attempt outcomes are degraded
+          description: At least one completed attempt failed its Agent, acceptance, or independent-verifier outcome.
+          runbook_url: docs/runbooks/evaluation-runs.md#run-outcomes
+          dashboard_url: /monitor/services?owner=evaluation
+      - alert: DomainryEvaluationRunUnavailable
+        expr: domainry_owner_dependency_state{owner="evaluation",key="run_outcomes",required="true",state="unavailable"} == 1
+        for: 1m
+        labels: {severity: critical, owner: evaluation}
+        annotations:
+          summary: Evaluation runner stopped before completing its plan
+          description: The process aborted with one or more frozen attempts still unexecuted; inspect the failing attempt trace before starting a new run.
+          runbook_url: docs/runbooks/evaluation-runs.md#run-outcomes
+          dashboard_url: /monitor/services?owner=evaluation
+      - alert: DomainryEvaluationAttemptSuccessSLOBreached
+        expr: |
+          (
+            domainry_owner_slo_bad{owner="evaluation",key="attempt_success"}
+            /
+            clamp_min(domainry_owner_slo_total{owner="evaluation",key="attempt_success"}, 1)
+          ) > 0.01
+          and on(instance, job, owner, key)
+          domainry_owner_slo_total{owner="evaluation",key="attempt_success"} >= 2
+        for: 1m
+        labels: {severity: warning, owner: evaluation}
+        annotations:
+          summary: Evaluation attempt success is below its 99% objective
+          description: At least two attempts completed and more than 1% failed the Agent, acceptance, or independent-verifier outcome.
+          runbook_url: docs/runbooks/evaluation-runs.md#attempt-success-slo
+          dashboard_url: /monitor/services?owner=evaluation

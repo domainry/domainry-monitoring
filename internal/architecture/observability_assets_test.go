@@ -645,6 +645,51 @@ func TestMonitorOwnsIMAlertsAndRunbookWithoutInventingAQueue(t *testing.T) {
 	}
 }
 
+func TestMonitorOwnsEvaluationAlertsWithoutAFakeAlwaysOnTarget(t *testing.T) {
+	_, source, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("resolve architecture test source")
+	}
+	root := filepath.Clean(filepath.Join(filepath.Dir(source), "../.."))
+	rules, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/prometheus/evaluation-rules.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(rules)
+	for _, required := range []string{
+		"DomainryEvaluationModelCallBudgetCritical", "DomainryEvaluationCostBudgetCritical", "DomainryEvaluationRunPlanNotConverging",
+		"DomainryEvaluationRunOutcomesDegraded", "DomainryEvaluationRunUnavailable", "DomainryEvaluationAttemptSuccessSLOBreached",
+		"docs/runbooks/evaluation-runs.md#model-call-and-cost-budgets", "docs/runbooks/evaluation-runs.md#in-memory-run-plan",
+	} {
+		if !strings.Contains(text, required) {
+			t.Fatalf("Evaluation alert assets are missing %q", required)
+		}
+	}
+	for _, forbidden := range []string{"case_id", "agent_id", "run_id", "workspace_id", "prompt", "response_body"} {
+		if strings.Contains(strings.ToLower(text), forbidden) {
+			t.Fatalf("Evaluation rules contain a high-cardinality or payload label %q", forbidden)
+		}
+	}
+	prometheus, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/prometheus/prometheus.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	compose, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/docker-compose.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(prometheus), "/etc/prometheus/evaluation-rules.yml") || !strings.Contains(string(compose), "./prometheus/evaluation-rules.yml:/etc/prometheus/evaluation-rules.yml:ro") {
+		t.Fatal("Prometheus does not load the Monitor-owned Evaluation rules")
+	}
+	targets, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/prometheus/targets/domainry.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(strings.ToLower(string(targets)), "domainry-evaluation") {
+		t.Fatal("Evaluation CLI was registered as a fake always-on Prometheus target")
+	}
+}
+
 func TestOTelTraceEgressIsFailClosedAndOwnerEvidenceIsInterlinked(t *testing.T) {
 	_, source, _, ok := runtime.Caller(0)
 	if !ok {
