@@ -1,0 +1,14 @@
+global:
+  resolve_timeout: 5m
+
+route:
+  receiver: local-only
+  group_by: [alertname, service_name, owner]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+
+receivers:
+  - name: local-only
+
+# 企业环境必须替换为真实有人值守的渠道，并分别验收 firing/resolved。

@@ -1,0 +1,48 @@
+rule_files:
+  - rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'domainry_runtime_capacity_in_flight{dimension="process",instance="runtime:8083"}'
+        values: '96x10'
+      - series: 'domainry_runtime_capacity_limit{dimension="process",instance="runtime:8083"}'
+        values: '100x10'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: DomainryRuntimeProcessCapacityCritical
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryRuntimeProcessCapacityCritical
+              dimension: process
+              instance: runtime:8083
+              owner: runtime
+              severity: critical
+            exp_annotations:
+              summary: Runtime process capacity is nearly exhausted
+              description: The process concurrency ceiling has less than 5% headroom and requests may be rejected.
+              runbook_url: docs/runbooks/runtime-capacity.md#process-concurrency
+              dashboard_url: /monitor/capacity?owner=runtime&key=http_process
+
+  - interval: 1m
+    input_series:
+      - series: 'up{job="domainry-targets",instance="runtime:8083",service_name="domainry-runtime",owner="runtime"}'
+        values: '0x10'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: DomainryTargetDown
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryTargetDown
+              instance: runtime:8083
+              job: domainry-targets
+              owner: runtime
+              service_name: domainry-runtime
+              severity: critical
+            exp_annotations:
+              summary: Domainry monitoring target is down
+              description: Prometheus cannot scrape the target. Missing observations must be shown as unknown, never as zero or healthy.
+              runbook_url: docs/runbooks/target-down.md
+              dashboard_url: /monitor/services

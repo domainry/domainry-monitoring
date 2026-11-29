@@ -1,0 +1,54 @@
+apiVersion: 1
+
+deleteDatasources:
+  - {name: Prometheus, orgId: 1}
+  - {name: Loki, orgId: 1}
+  - {name: Tempo, orgId: 1}
+
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false
+    jsonData:
+      exemplarTraceIdDestinations:
+        - {datasourceUid: tempo, name: trace_id}
+        - {datasourceUid: tempo, name: traceID}
+
+  - name: Loki
+    uid: loki
+    type: loki
+    access: proxy
+    url: http://loki:3100
+    editable: false
+    jsonData:
+      httpHeaderName1: X-Scope-OrgID
+      maxLines: 1000
+      derivedFields:
+        - datasourceUid: tempo
+          matcherRegex: '"trace_id"\s*:\s*"([0-9a-fA-F]{32})"'
+          name: TraceID
+          url: '$${__value.raw}'
+          urlDisplayLabel: View Trace
+    secureJsonData:
+      httpHeaderValue1: 'runtime|critical'
+
+  - name: Tempo
+    uid: tempo
+    type: tempo
+    access: proxy
+    url: http://tempo:3200
+    editable: false
+    jsonData:
+      httpMethod: GET
+      serviceMap: {datasourceUid: prometheus}
+      tracesToLogsV2:
+        datasourceUid: loki
+        spanStartTimeShift: -2s
+        spanEndTimeShift: 2s
+        customQuery: true
+        query: '{deployment_environment="local"} | json | trace_id="$${__trace.traceId}"'
+      nodeGraph: {enabled: true}

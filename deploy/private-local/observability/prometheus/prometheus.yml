@@ -1,0 +1,66 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  extra_scrape_metrics: true
+  external_labels:
+    deployment_environment: local
+
+storage:
+  exemplars:
+    max_exemplars: 100000
+
+rule_files:
+  - /etc/prometheus/rules.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: [alertmanager:9093]
+
+scrape_configs:
+  - job_name: domainry-targets
+    metrics_path: /metrics
+    sample_limit: 12000
+    target_limit: 200
+    label_limit: 64
+    label_name_length_limit: 128
+    label_value_length_limit: 512
+    body_size_limit: 32MB
+    keep_dropped_targets: 100
+    file_sd_configs:
+      - files: [/etc/prometheus/targets/*.json]
+
+  - job_name: prometheus
+    static_configs:
+      - targets: [prometheus:9090]
+        labels: {service_name: prometheus, owner: monitoring}
+
+  - job_name: alertmanager
+    static_configs:
+      - targets: [alertmanager:9093]
+        labels: {service_name: alertmanager, owner: monitoring}
+
+  - job_name: tempo
+    static_configs:
+      - targets: [tempo:3200]
+        labels: {service_name: tempo, owner: monitoring}
+
+  - job_name: loki
+    static_configs:
+      - targets: [loki:3100]
+        labels: {service_name: loki, owner: monitoring}
+
+  - job_name: otel-collector
+    static_configs:
+      - targets: [otel-collector:8888]
+        labels: {service_name: otel-collector, owner: monitoring}
+
+  - job_name: alloy
+    static_configs:
+      - targets: [alloy:12345]
+        labels: {service_name: alloy, owner: monitoring}
+
+  - job_name: grafana
+    static_configs:
+      - targets: [grafana:3000]
+        labels: {service_name: grafana, owner: monitoring}

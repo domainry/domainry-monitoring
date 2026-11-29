@@ -1,0 +1,114 @@
+export type Availability = "available" | "unknown" | "stale" | "not_configured"
+export type Severity = "normal" | "warning" | "critical" | "unknown"
+export type TraceStatus = "ok" | "error" | "unknown"
+
+export interface CapacityEvidence {
+  key: string
+  owner: string
+  service?: string
+  module?: string
+  resource_kind: string
+  availability: Availability
+  observed_at?: string
+  current?: number
+  limit?: number
+  headroom?: number
+  utilization_ratio?: number
+  arrival_rate?: number
+  completion_rate?: number
+  backlog?: number
+  oldest_age_seconds?: number
+  drain_eta_seconds?: number
+  exhaustion_eta_seconds?: number
+}
+
+export interface OwnerSummary {
+  key: string
+  owner: string
+  service?: string
+  module?: string
+  severity: Severity
+  capacity_count: number
+  queue_count: number
+  available_count: number
+}
+
+export interface OwnerInventory {
+  generated_at: string
+  items: OwnerSummary[]
+}
+
+export interface PipelineSnapshot {
+  generated_at: string
+  signals: PipelineSignal[]
+}
+
+export interface Diagnosis {
+  code: string
+  severity: Severity
+  conclusion: string
+  root_cause: string
+  impact: string
+  evidence: CapacityEvidence
+  runbook: string
+}
+
+export interface AlertView {
+  fingerprint: string
+  name: string
+  state: "firing" | "suppressed" | "resolved"
+  severity: string
+  owner: string
+  service?: string
+  summary: string
+  description: string
+  runbook_url: string
+  dashboard_url: string
+  started_at: string
+  ended_at?: string
+  labels: Record<string, string>
+}
+
+export interface PipelineSignal {
+  key: "targets" | "metrics" | "traces" | "logs" | "alerts"
+  label: string
+  availability: Availability
+  detail: string
+  observed_at?: string
+}
+
+export interface Overview {
+  generated_at: string
+  severity: Severity
+  conclusion: string
+  root_cause: string
+  impact: string
+  capacities: Diagnosis[]
+  active_alerts: AlertView[]
+  failed_traces: TraceSummary[]
+  pipeline: PipelineSignal[]
+}
+
+export interface TraceSummary {
+  trace_id: string
+  root_service: string
+  root_name: string
+  started_at: string
+  duration_ms: number
+  status: TraceStatus
+  grafana_url?: string
+}
+
+export interface TraceSearchResult {
+  traces: TraceSummary[]
+  inspected_bytes: number
+  inspected_traces: number
+}
+
+export interface TraceFilters {
+  window: "15m" | "1h" | "6h" | "24h"
+  service: string
+  status: "" | TraceStatus
+  min_duration_ms: string
+  limit: number
+}

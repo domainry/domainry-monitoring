@@ -1,0 +1,491 @@
+package monitoring
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+)
+
+type MetricReader interface {
+	Instant(context.Context, MetricQueryKey, time.Time) (InstantMetricResult, error)
+}
+
+type AlertReader interface {
+	Active(context.Context) ([]AlertView, error)
+}
+
+type TraceReader interface {
+	Search(context.Context, TraceSearch) (TraceSearchResult, error)
+}
+
+type LogReader interface {
+	TraceLogs(context.Context, string, time.Time, time.Time, int) ([]TraceLog, error)
+}
+
+type TraceLinkBuilder interface {
+	Trace(string, time.Time, time.Time) (TraceLink, error)
+}
+
+type QueryService struct {
+	metrics MetricReader
+	alerts  AlertReader
+	traces  TraceReader
+	logs    LogReader
+	links   TraceLinkBuilder
+	now     func() time.Time
+}
+
+type QueryDependencies struct {
+	Metrics MetricReader
+	Alerts  AlertReader
+	Traces  TraceReader
+	Logs    LogReader
+	Links   TraceLinkBuilder
+	Now     func() time.Time
+}
+
+func NewQueryService(dependencies QueryDependencies) (*QueryService, error) {
+	if dependencies.Metrics == nil || dependencies.Alerts == nil || dependencies.Traces == nil || dependencies.Logs == nil || dependencies.Links == nil {
+		return nil, errors.New("monitoring query dependencies are incomplete")
+	}
+	now := dependencies.Now
+	if now == nil {
+		now = func() time.Time { return time.Now().UTC() }
+	}
+	return &QueryService{metrics: dependencies.Metrics, alerts: dependencies.Alerts, traces: dependencies.Traces, logs: dependencies.Logs, links: dependencies.Links, now: now}, nil
+}
+
+type CapacitySnapshot struct {
+	GeneratedAt time.Time   `json:"generated_at"`
+	Diagnoses   []Diagnosis `json:"diagnoses"`
+}
+
+type PipelineSignal struct {
+	Key          string             `json:"key"`
+	Label        string             `json:"label"`
+	Availability SignalAvailability `json:"availability"`
+	Detail       string             `json:"detail"`
+	ObservedAt   time.Time          `json:"observed_at,omitempty,omitzero"`
+}
+
+type Overview struct {
+	GeneratedAt  time.Time        `json:"generated_at"`
+	Severity     Severity         `json:"severity"`
+	Conclusion   string           `json:"conclusion"`
+	RootCause    string           `json:"root_cause"`
+	Impact       string           `json:"impact"`
+	Capacities   []Diagnosis      `json:"capacities"`
+	ActiveAlerts []AlertView      `json:"active_alerts"`
+	FailedTraces []TraceSummary   `json:"failed_traces"`
+	Pipeline     []PipelineSignal `json:"pipeline"`
+}
+
+type QueueEvidence struct {
+	Key              string             `json:"key"`
+	Owner            string             `json:"owner"`
+	Service          string             `json:"service,omitempty"`
+	Module           string             `json:"module,omitempty"`
+	Availability     SignalAvailability `json:"availability"`
+	ObservedAt       time.Time          `json:"observed_at,omitempty,omitzero"`
+	Depth            *float64           `json:"depth,omitempty"`
+	OldestAgeSeconds *float64           `json:"oldest_age_seconds,omitempty"`
+}
+
+type QueueSnapshot struct {
+	GeneratedAt time.Time       `json:"generated_at"`
+	Queues      []QueueEvidence `json:"queues"`
+}
+
+type OwnerSummary struct {
+	Key            string   `json:"key"`
+	Owner          string   `json:"owner"`
+	Service        string   `json:"service,omitempty"`
+	Module         string   `json:"module,omitempty"`
+	Severity       Severity `json:"severity"`
+	CapacityCount  int      `json:"capacity_count"`
+	QueueCount     int      `json:"queue_count"`
+	AvailableCount int      `json:"available_count"`
+}
+
+type OwnerInventory struct {
+	GeneratedAt time.Time      `json:"generated_at"`
+	Items       []OwnerSummary `json:"items"`
+}
+
+type PipelineSnapshot struct {
+	GeneratedAt time.Time        `json:"generated_at"`
+	Signals     []PipelineSignal `json:"signals"`
+}
+
+func (service *QueryService) Capacity(ctx context.Context) CapacitySnapshot {
+	now := service.now().UTC()
+	definitions := []struct {
+		key          string
+		kind         string
+		owner        string
+		currentQuery MetricQueryKey
+		limitQuery   MetricQueryKey
+	}{
+		{key: "runtime_process", kind: "process_concurrency", owner: "runtime", currentQuery: MetricProcessCapacityCurrent, limitQuery: MetricProcessCapacityLimit},
+		{key: "runtime_database_pool", kind: "database_pool", owner: "runtime", currentQuery: MetricDatabasePoolCurrent, limitQuery: MetricDatabasePoolLimit},
+	}
+	diagnoses := make([]Diagnosis, 0, len(definitions))
+	for _, definition := range definitions {
+		current, currentErr := service.metrics.Instant(ctx, definition.currentQuery, now)
+		limit, limitErr := service.metrics.Instant(ctx, definition.limitQuery, now)
+		diagnoses = append(diagnoses, diagnoseMetricPair(now, definition.key, definition.kind, definition.owner, current, limit, errors.Join(currentErr, limitErr))...)
+	}
+	sort.Slice(diagnoses, func(left, right int) bool {
+		leftRank, rightRank := severityRank(diagnoses[left].Severity), severityRank(diagnoses[right].Severity)
+		if leftRank != rightRank {
+			return leftRank > rightRank
+		}
+		return diagnoses[left].Evidence.Key < diagnoses[right].Evidence.Key
+	})
+	return CapacitySnapshot{GeneratedAt: now, Diagnoses: diagnoses}
+}
+
+func diagnoseMetricPair(now time.Time, key, kind, owner string, current, limit InstantMetricResult, queryErr error) []Diagnosis {
+	if queryErr != nil {
+		return []Diagnosis{DiagnoseCapacity(now, CapacityEvidence{Key: key, Owner: owner, ResourceKind: kind, Availability: SignalUnknown})}
+	}
+	currentByIdentity := metricSamplesByIdentity(current.Samples)
+	limitByIdentity := metricSamplesByIdentity(limit.Samples)
+	identities := make([]string, 0, len(currentByIdentity))
+	for identity := range currentByIdentity {
+		identities = append(identities, identity)
+	}
+	sort.Strings(identities)
+	if len(identities) == 0 {
+		return []Diagnosis{DiagnoseCapacity(now, CapacityEvidence{Key: key, Owner: owner, ResourceKind: kind, Availability: SignalUnknown})}
+	}
+	result := make([]Diagnosis, 0, len(identities))
+	for _, identity := range identities {
+		currentSample := currentByIdentity[identity]
+		limitSample, hasLimit := limitByIdentity[identity]
+		evidenceOwner := firstNonEmpty(currentSample.Labels["owner"], owner)
+		evidenceService := currentSample.Labels["service_name"]
+		evidenceKey := key
+		if evidenceService != "" {
+			evidenceKey += ":" + evidenceService
+		}
+		if instance := currentSample.Labels["instance"]; instance != "" {
+			evidenceKey += ":" + instance
+		}
+		evidence := CapacityEvidence{
+			Key: evidenceKey, Owner: evidenceOwner, Service: evidenceService, Module: currentSample.Labels["module"], ResourceKind: kind, Availability: SignalAvailable,
+			ObservedAt: currentSample.ObservedAt, Freshness: time.Minute, Current: number(currentSample.Value),
+		}
+		if hasLimit {
+			evidence.Limit = number(limitSample.Value)
+			if limitSample.ObservedAt.Before(evidence.ObservedAt) {
+				evidence.ObservedAt = limitSample.ObservedAt
+			}
+		}
+		result = append(result, DiagnoseCapacity(now, evidence))
+	}
+	return result
+}
+
+func metricSamplesByIdentity(samples []MetricSample) map[string]MetricSample {
+	result := make(map[string]MetricSample, len(samples))
+	for _, sample := range samples {
+		keys := []string{"owner", "service_name", "runtime_id", "module", "instance", "resource_kind", "queue", "queue_key"}
+		var identity strings.Builder
+		for _, key := range keys {
+			identity.WriteString(key)
+			identity.WriteByte('=')
+			identity.WriteString(sample.Labels[key])
+			identity.WriteByte(0)
+		}
+		result[identity.String()] = sample
+	}
+	return result
+}
+
+func (service *QueryService) Queues(ctx context.Context) QueueSnapshot {
+	now := service.now().UTC()
+	depth, depthErr := service.metrics.Instant(ctx, MetricQueueDepth, now)
+	age, ageErr := service.metrics.Instant(ctx, MetricQueueOldestAge, now)
+	if depthErr != nil || ageErr != nil {
+		return QueueSnapshot{GeneratedAt: now, Queues: []QueueEvidence{{Key: "queues", Owner: "unknown", Availability: SignalUnknown}}}
+	}
+	depthByIdentity := metricSamplesByIdentity(depth.Samples)
+	ageByIdentity := metricSamplesByIdentity(age.Samples)
+	identities := make([]string, 0, len(depthByIdentity))
+	for identity := range depthByIdentity {
+		identities = append(identities, identity)
+	}
+	sort.Strings(identities)
+	queues := make([]QueueEvidence, 0, len(identities))
+	for _, identity := range identities {
+		depthSample := depthByIdentity[identity]
+		queue := QueueEvidence{
+			Key:   firstNonEmpty(depthSample.Labels["queue"], depthSample.Labels["queue_key"], "queue"),
+			Owner: firstNonEmpty(depthSample.Labels["owner"], "unknown"), Service: depthSample.Labels["service_name"], Module: depthSample.Labels["module"],
+			Availability: SignalAvailable, ObservedAt: depthSample.ObservedAt, Depth: number(depthSample.Value),
+		}
+		if ageSample, found := ageByIdentity[identity]; found {
+			queue.OldestAgeSeconds = number(ageSample.Value)
+			if ageSample.ObservedAt.Before(queue.ObservedAt) {
+				queue.ObservedAt = ageSample.ObservedAt
+			}
+		}
+		queues = append(queues, queue)
+	}
+	if len(queues) == 0 {
+		queues = append(queues, QueueEvidence{Key: "queues", Owner: "unknown", Availability: SignalUnknown})
+	}
+	return QueueSnapshot{GeneratedAt: now, Queues: queues}
+}
+
+func (service *QueryService) Services(ctx context.Context) OwnerInventory {
+	return service.ownerInventory(ctx, false)
+}
+
+func (service *QueryService) Modules(ctx context.Context) OwnerInventory {
+	return service.ownerInventory(ctx, true)
+}
+
+func (service *QueryService) ownerInventory(ctx context.Context, byModule bool) OwnerInventory {
+	capacity := service.Capacity(ctx)
+	queues := service.Queues(ctx)
+	items := map[string]*OwnerSummary{}
+	ensure := func(owner, serviceName, module string) *OwnerSummary {
+		group := serviceName
+		if byModule {
+			group = module
+		}
+		group = firstNonEmpty(group, owner, "unknown")
+		key := group + "\x00" + owner
+		if items[key] == nil {
+			items[key] = &OwnerSummary{Key: group, Owner: owner, Service: serviceName, Module: module, Severity: SeverityNormal}
+		}
+		return items[key]
+	}
+	for _, diagnosis := range capacity.Diagnoses {
+		evidence := diagnosis.Evidence
+		item := ensure(evidence.Owner, evidence.Service, evidence.Module)
+		item.CapacityCount++
+		if evidence.Availability == SignalAvailable {
+			item.AvailableCount++
+		}
+		if severityRank(diagnosis.Severity) > severityRank(item.Severity) {
+			item.Severity = diagnosis.Severity
+		}
+	}
+	for _, queue := range queues.Queues {
+		item := ensure(queue.Owner, queue.Service, queue.Module)
+		item.QueueCount++
+		if queue.Availability == SignalAvailable {
+			item.AvailableCount++
+		} else if severityRank(SeverityUnknown) > severityRank(item.Severity) {
+			item.Severity = SeverityUnknown
+		}
+	}
+	result := make([]OwnerSummary, 0, len(items))
+	for _, item := range items {
+		result = append(result, *item)
+	}
+	sort.Slice(result, func(left, right int) bool {
+		if result[left].Key != result[right].Key {
+			return result[left].Key < result[right].Key
+		}
+		return result[left].Owner < result[right].Owner
+	})
+	return OwnerInventory{GeneratedAt: capacity.GeneratedAt, Items: result}
+}
+
+func (service *QueryService) Alerts(ctx context.Context) ([]AlertView, error) {
+	alerts, err := service.alerts.Active(ctx)
+	if err != nil {
+		return nil, errors.New("active alerts unavailable")
+	}
+	return alerts, nil
+}
+
+func (service *QueryService) SearchTraces(ctx context.Context, search TraceSearch) (TraceSearchResult, error) {
+	result, err := service.traces.Search(ctx, search)
+	if err != nil {
+		return TraceSearchResult{}, errors.New("trace evidence unavailable")
+	}
+	for index := range result.Traces {
+		trace := &result.Traces[index]
+		start := trace.StartedAt
+		end := start.Add(time.Duration(trace.DurationMillis * float64(time.Millisecond)))
+		link, linkErr := service.links.Trace(trace.TraceID, start, end)
+		if linkErr == nil {
+			trace.GrafanaURL = link.GrafanaURL
+		}
+	}
+	return result, nil
+}
+
+func (service *QueryService) TraceLink(traceID string) (TraceLink, error) {
+	return service.links.Trace(traceID, time.Time{}, time.Time{})
+}
+
+func (service *QueryService) TraceLogs(ctx context.Context, traceID string, start, end time.Time, limit int) ([]TraceLog, error) {
+	logs, err := service.logs.TraceLogs(ctx, traceID, start, end, limit)
+	if err != nil {
+		return nil, errors.New("trace log evidence unavailable")
+	}
+	return logs, nil
+}
+
+func (service *QueryService) Pipeline(ctx context.Context) PipelineSnapshot {
+	now := service.now().UTC()
+	backend, backendErr := service.metrics.Instant(ctx, MetricMonitoringBackendHealth, now)
+	targets, targetErr := service.metrics.Instant(ctx, MetricTargetHealth, now)
+	_, traceErr := service.traces.Search(ctx, TraceSearch{Start: now.Add(-15 * time.Minute), End: now, Limit: 1})
+	_, alertErr := service.alerts.Active(ctx)
+	return PipelineSnapshot{GeneratedAt: now, Signals: buildPipeline(now, backend, targets, backendErr, targetErr, traceErr, alertErr)}
+}
+
+func (service *QueryService) Overview(ctx context.Context) Overview {
+	now := service.now().UTC()
+	capacity := service.Capacity(ctx)
+	alerts, alertErr := service.alerts.Active(ctx)
+	if alertErr != nil {
+		alerts = []AlertView{}
+	}
+	failed, traceErr := service.SearchTraces(ctx, TraceSearch{Start: now.Add(-time.Hour), End: now, Limit: 10, Status: TraceStatusError})
+	if traceErr != nil {
+		failed = TraceSearchResult{Traces: []TraceSummary{}}
+	}
+	backend, backendErr := service.metrics.Instant(ctx, MetricMonitoringBackendHealth, now)
+	targets, targetErr := service.metrics.Instant(ctx, MetricTargetHealth, now)
+	pipeline := buildPipeline(now, backend, targets, backendErr, targetErr, traceErr, alertErr)
+	severity := SeverityNormal
+	var primary *Diagnosis
+	for index := range capacity.Diagnoses {
+		diagnosis := &capacity.Diagnoses[index]
+		if primary == nil || severityRank(diagnosis.Severity) > severityRank(primary.Severity) {
+			primary = diagnosis
+		}
+	}
+	for _, alert := range alerts {
+		if alert.State != AlertStateFiring {
+			continue
+		}
+		candidate := SeverityWarning
+		if alert.Severity == "critical" {
+			candidate = SeverityCritical
+		}
+		if severityRank(candidate) > severityRank(severity) {
+			severity = candidate
+		}
+	}
+	if primary != nil && severityRank(primary.Severity) > severityRank(severity) {
+		severity = primary.Severity
+	}
+	conclusion, rootCause, impact := overviewCopy(severity, primary, alerts, pipeline)
+	return Overview{
+		GeneratedAt: now, Severity: severity, Conclusion: conclusion, RootCause: rootCause, Impact: impact,
+		Capacities: capacity.Diagnoses, ActiveAlerts: alerts, FailedTraces: failed.Traces, Pipeline: pipeline,
+	}
+}
+
+func buildPipeline(now time.Time, backend, targets InstantMetricResult, backendErr, targetErr, traceErr, alertErr error) []PipelineSignal {
+	backendByJob := map[string]MetricSample{}
+	for _, sample := range backend.Samples {
+		backendByJob[sample.Labels["job"]] = sample
+	}
+	result := []PipelineSignal{
+		pipelineFromSamples("targets", "业务目标采集", targets.Samples, targetErr, "Prometheus 正在抓取 Domainry targets"),
+		pipelineBackend("metrics", "Metrics", backendByJob, []string{"prometheus"}, backendErr, "Prometheus 查询可用"),
+		pipelineBackend("traces", "Trace", backendByJob, []string{"tempo", "otel-collector"}, traceErr, "Collector 到 Tempo 链路可用"),
+		pipelineBackend("logs", "Logs", backendByJob, []string{"loki", "alloy"}, backendErr, "Alloy 到 Loki 链路可用"),
+		pipelineBackend("alerts", "告警通知", backendByJob, []string{"alertmanager"}, alertErr, "Alertmanager 查询可用"),
+	}
+	for index := range result {
+		if result[index].ObservedAt.IsZero() && result[index].Availability == SignalAvailable {
+			result[index].ObservedAt = now
+		}
+	}
+	return result
+}
+
+func pipelineFromSamples(key, label string, samples []MetricSample, queryErr error, healthyDetail string) PipelineSignal {
+	if queryErr != nil {
+		return PipelineSignal{Key: key, Label: label, Availability: SignalUnknown, Detail: "查询失败，当前链路状态未知"}
+	}
+	if len(samples) == 0 {
+		return PipelineSignal{Key: key, Label: label, Availability: SignalUnknown, Detail: "没有采集样本，不能据此判断健康"}
+	}
+	latest := time.Time{}
+	for _, sample := range samples {
+		if sample.Value != 1 {
+			return PipelineSignal{Key: key, Label: label, Availability: SignalUnknown, Detail: "至少一个目标不可达", ObservedAt: sample.ObservedAt}
+		}
+		if sample.ObservedAt.After(latest) {
+			latest = sample.ObservedAt
+		}
+	}
+	return PipelineSignal{Key: key, Label: label, Availability: SignalAvailable, Detail: healthyDetail, ObservedAt: latest}
+}
+
+func pipelineBackend(key, label string, samples map[string]MetricSample, jobs []string, queryErr error, healthyDetail string) PipelineSignal {
+	if queryErr != nil {
+		return PipelineSignal{Key: key, Label: label, Availability: SignalUnknown, Detail: "后端查询失败，当前状态未知"}
+	}
+	selected := make([]MetricSample, 0, len(jobs))
+	for _, job := range jobs {
+		if sample, found := samples[job]; found {
+			selected = append(selected, sample)
+		}
+	}
+	return pipelineFromSamples(key, label, selected, nil, healthyDetail)
+}
+
+func overviewCopy(severity Severity, primary *Diagnosis, alerts []AlertView, pipeline []PipelineSignal) (string, string, string) {
+	unknownPipeline := 0
+	for _, signal := range pipeline {
+		if signal.Availability != SignalAvailable {
+			unknownPipeline++
+		}
+	}
+	if severity == SeverityCritical {
+		if primary != nil && primary.Severity == SeverityCritical {
+			return primary.Conclusion, primary.RootCause, primary.Impact
+		}
+		return "存在严重告警，需要立即处理", "至少一条 critical 告警正在 firing", "业务请求、任务或监控通知可能已经受到影响"
+	}
+	if severity == SeverityWarning {
+		if primary != nil && primary.Severity == SeverityWarning {
+			return primary.Conclusion, primary.RootCause, primary.Impact
+		}
+		return "系统存在预警，需要确认增长趋势", fmt.Sprintf("当前有 %d 条活跃告警", len(alerts)), "尚未证明故障，但容量或依赖风险正在上升"
+	}
+	if severity == SeverityUnknown || unknownPipeline > 0 {
+		return "监控证据不完整，当前状态不能判定为健康", fmt.Sprintf("%d 条采集链路缺少可用证据", unknownPipeline), "排障结论的置信度下降，必须先恢复采集链路"
+	}
+	return "系统运行正常，当前容量仍有余量", "容量利用率低于预警阈值，采集链路完整", "暂未发现容量、告警或采集链路导致的业务影响"
+}
+
+func severityRank(severity Severity) int {
+	switch severity {
+	case SeverityCritical:
+		return 4
+	case SeverityWarning:
+		return 3
+	case SeverityUnknown:
+		return 2
+	case SeverityNormal:
+		return 1
+	default:
+		return 0
+	}
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if strings.TrimSpace(value) != "" {
+			return strings.TrimSpace(value)
+		}
+	}
+	return ""
+}

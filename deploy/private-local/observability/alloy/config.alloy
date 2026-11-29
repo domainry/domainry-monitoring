@@ -1,0 +1,120 @@
+logging {
+	level  = "info"
+	format = "json"
+}
+
+discovery.docker "domainry" {
+	host             = "unix:///var/run/docker.sock"
+	refresh_interval = "5s"
+	filter {
+		name   = "label"
+		values = ["com.docker.compose.project=" + sys.env("DOMAINRY_BUSINESS_PROJECT")]
+	}
+}
+
+discovery.relabel "domainry_logs" {
+	targets = []
+	rule {
+		source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+		target_label  = "service_name"
+	}
+	rule {
+		target_label = "deployment_environment"
+		replacement  = "local"
+	}
+}
+
+loki.source.docker "domainry" {
+	host          = "unix:///var/run/docker.sock"
+	targets       = discovery.docker.domainry.targets
+	relabel_rules = discovery.relabel.domainry_logs.rules
+	forward_to    = [loki.secretfilter.domainry.receiver]
+}
+
+loki.secretfilter "domainry" {
+	forward_to         = [loki.process.classify.receiver]
+	redact_percent     = 100
+	processing_timeout = "250ms"
+	drop_on_timeout    = true
+	origin_label       = "service_name"
+}
+
+loki.process "classify" {
+	forward_to = [loki.relabel.runtime.receiver, loki.relabel.critical.receiver]
+	stage.json {
+		expressions = {level = "level", log_type = "log_type", status = "status", duration_ms = "duration_ms"}
+	}
+	stage.template {
+		source = "log_priority"
+		template = `{{- $level := lower (toString (default "" .level)) -}}
+		{{- $type := lower (toString (default "" .log_type)) -}}
+		{{- if or (has $level (list "warn" "warning" "error" "dpanic" "panic" "fatal" "critical"))
+		    (has $type (list "audit" "security")) (ge (float64 .status) 400.0) (ge (float64 .duration_ms) 500.0) -}}
+		critical
+		{{- else -}}
+		runtime
+		{{- end -}}`
+	}
+	stage.labels {
+		values = {log_priority = "log_priority"}
+	}
+	stage.match {
+		selector      = "{service_name=~\".+\",log_priority=\"runtime\"} |~ \"(?i)(GET|HEAD) /(live|ready|metrics)([? \\\" ]|$).*20[0-9]\""
+		pipeline_name = "successful_probe_sampling"
+		stage.sampling {
+			rate                = 0.01
+			drop_counter_reason = "successful_probe_sampling"
+		}
+	}
+}
+
+loki.relabel "runtime" {
+	forward_to = [loki.process.runtime_budget.receiver]
+	rule {
+		source_labels = ["log_priority"]
+		regex         = "runtime"
+		action        = "keep"
+	}
+	rule {
+		regex  = "log_priority"
+		action = "labeldrop"
+	}
+}
+
+loki.process "runtime_budget" {
+	forward_to = [loki.write.runtime.receiver]
+	stage.limit {
+		by_label_name = "service_name"
+		rate          = 100
+		burst         = 200
+		drop          = true
+	}
+}
+
+loki.write "runtime" {
+	endpoint {
+		url               = "http://loki:3100/loki/api/v1/push"
+		tenant_id         = "runtime"
+		retry_on_http_429 = false
+	}
+}
+
+loki.relabel "critical" {
+	forward_to = [loki.write.critical.receiver]
+	rule {
+		source_labels = ["log_priority"]
+		regex         = "critical"
+		action        = "keep"
+	}
+	rule {
+		regex  = "log_priority"
+		action = "labeldrop"
+	}
+}
+
+loki.write "critical" {
+	endpoint {
+		url       = "http://loki:3100/loki/api/v1/push"
+		tenant_id = "critical"
+	}
+}

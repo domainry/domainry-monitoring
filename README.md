@@ -1,48 +1,72 @@
-# Domainry Monitoring
+# Domainry Monitor
 
-Product Agent disclosure index: [`capability/agent/index.json`](capability/agent/index.json). It intentionally contains no leaf guides because Runtime composes health, readiness, metrics, and migration telemetry automatically; these operations-owned capabilities must not enter product modeling context.
+Domainry Monitor is the Enterprise observability control plane. It answers which owner is failing, how much capacity is in use versus its limit, what remains, and where operators should drill into trace and log evidence.
 
-Domainry Monitoring aggregates Runtime owner observations into consistent health and metric snapshots.
+## Product boundary
 
-## Module mode
+- Domainry Monitor owns the UI, normalized diagnosis, product APIs, alerts, runbooks, and the local Prometheus/Alertmanager/Tempo/Loki/Collector/Grafana stack.
+- Grafana Tempo owns trace search, span tree, waterfall, span inspection, service graph, exemplars, and trace-to-logs. Monitor creates bounded server-side deep links; it does not implement a second trace explorer or embed Grafana in an iframe.
+- Prometheus pulls metrics. OTLP pushes traces through the Collector. Alloy collects JSON process logs. Typed owner snapshots supplement those signals with source-owned capacity, queue, dependency, SLO, and control facts.
+- Monitoring backend failures must not block business requests or workers. Missing, stale, and unconfigured signals stay explicit and are never converted to zero or green.
 
-Generated project composition supplies:
+## Typed target contract
+
+The repository consumes `domainry-monitoring-sdk v0.2.0`. There is no v1 `Health`, `Metrics`, or `map[string]any` compatibility path.
+
+Embedded Runtime composition supplies a `modulehost.Host` with a stable target identity and a provider registry:
 
 ```go
-monitoringmodule.NewFactory(monitoringmodule.OptionsFromEnvironment())
+binding, err := monitoringmodule.NewFactory(monitoringmodule.Options{}).OpenModule(
+    ctx,
+    monitoringsdk.ApplicationRef{RuntimeID: "runtime"},
+    host,
+)
 ```
 
-Aggregation runs inside the Runtime process and borrows host observation ports.
+The module binding exposes `Snapshot(ctx)` and an ops-only `GET /monitoring/v2/snapshot` adapter protected by the exact internal permission `monitoring.snapshot.read`.
 
-The product route `GET /monitoring/metrics` requires the exact
-`monitoring.metrics.read` Permission and its same-resource/action data policy.
-Because the response is one whole-Runtime aggregate without owner or
-organization record facts, only the canonical `all` data scope is accepted;
-`owner`, `org`, `org_child`, and `target_org` fail closed.
+Standalone Domainry services expose the same v2 descriptor/snapshot contract at their internal target boundary. Monitor-side collection uses the SDK remote client with a bounded response, timeout, authenticated pull, strict JSON decoder, and Foundation-instrumented transport.
 
-## SaaS mode
+## Monitor product API
 
-Run the service with:
+Health endpoints:
 
-```sh
-DOMAINRY_MONITORING_TOKEN=replace-me ADDR=:8090 go run ./cmd/monitoring-server
-```
+- `GET /live`
+- `GET /ready`
 
-Generated Runtime composition supplies `monitoringremote.NewFactory(monitoringremote.ConfigFromEnvironment())`. The Remote Binding negotiates `domainry-monitoring-protocol-v1`, collects the same host observations used by Module mode, and sends them to the SaaS evaluator.
+Identity-protected product endpoints:
 
-Service endpoints:
+- `GET /api/monitoring/v2/overview`
+- `GET /api/monitoring/v2/services`
+- `GET /api/monitoring/v2/modules`
+- `GET /api/monitoring/v2/capacities`
+- `GET /api/monitoring/v2/queues`
+- `GET /api/monitoring/v2/diagnoses`
+- `GET /api/monitoring/v2/alerts`
+- `GET /api/monitoring/v2/traces`
+- `GET /api/monitoring/v2/traces/{traceID}/link`
+- `GET /api/monitoring/v2/logs`
+- `GET /api/monitoring/v2/pipeline`
 
-- `GET /live`, `GET /ready`
-- `GET /monitoring/v1/descriptor`
-- `POST /monitoring/v1/health`
-- `POST /monitoring/v1/metrics`
+Production startup opens Domainry Identity from `IDENTITY_*` configuration, reconciles the eight `monitoring.*` permissions, publishes `monitoring_viewer` and `monitoring_operator` role templates, and applies authentication, password-change, and exact-permission guards per route. The internal target/service credential is not accepted as a product-user credential.
 
-The versioned API requires a bearer token. TLS is expected to terminate at the deployment ingress or service mesh.
+`MONITOR_LOCAL_READ_ONLY=true` is reserved for the loopback-only local Compose deployment. It must not be used on a remotely reachable listener.
+
+## Local stack
+
+The single-instance stack is under `deploy/private-local/observability`. It binds Monitor, Prometheus, Alertmanager, Grafana, and Alloy to loopback; Tempo, Loki, and the Collector remain on the internal Docker network.
+
+Private Domainry Go modules are downloaded as released package tags. The Docker build uses a BuildKit SSH mount; no key or dependency source is copied into the final image.
+
+See [`deploy/private-local/observability/README.md`](deploy/private-local/observability/README.md) for build and startup commands.
 
 ## Source layout
 
-- `module` is the public facade for embedded Runtime composition.
-- `cmd/monitoring-server` is the standalone process entrypoint and calls the private SaaS assembly directly.
-- `internal/application/monitoring` owns snapshot evaluation.
-- `internal/assembly/module` and `internal/assembly/saas` compose the two deployment topologies.
-- `internal/transport/http` owns the HTTP protocol implementation.
+- `module`: thin embedded topology facade.
+- `saas`: thin standalone Monitor product facade.
+- `cmd/monitoring-server`: the only standalone Monitor process entrypoint.
+- `internal/application/monitoring`: query, capacity normalization, deterministic diagnosis, and evidence models.
+- `internal/assembly`: topology composition and Identity boundary.
+- `internal/infrastructure/observability`: fixed Prometheus, Alertmanager, Tempo, Loki, and Grafana adapters.
+- `internal/transport/http`: target and product HTTP delivery.
+- `frontend`: Domainry-owned operations UI; Grafana is the expert trace view.

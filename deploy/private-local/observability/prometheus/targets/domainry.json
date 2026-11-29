@@ -1,0 +1,10 @@
+[
+  {
+    "targets": ["domainry-monitoring-server:8090"],
+    "labels": {"service_name": "domainry-monitoring", "owner": "monitoring"}
+  },
+  {
+    "targets": ["domainry-runtime:8083"],
+    "labels": {"service_name": "domainry-runtime", "owner": "runtime"}
+  }
+]

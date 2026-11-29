@@ -53,7 +53,7 @@ func NewAdapter(binding monitoringsdk.Binding) (modulehttp.Adapter, error) {
 		return nil, err
 	}
 	s := &adapter{binding: binding, mux: http.NewServeMux(), routes: routes}
-	handlers := map[string]http.HandlerFunc{monitoringsdk.ActionMonitoringMetricsRead: s.metrics}
+	handlers := map[string]http.HandlerFunc{monitoringsdk.ActionMonitoringSnapshotRead: s.snapshot}
 	for _, route := range routes {
 		handler, found := handlers[route.Action.Key]
 		if !found {
@@ -68,18 +68,23 @@ func NewAdapter(binding monitoringsdk.Binding) (modulehttp.Adapter, error) {
 	return s, nil
 }
 
-func (s *adapter) metrics(w http.ResponseWriter, r *http.Request) {
+func (s *adapter) snapshot(w http.ResponseWriter, r *http.Request) {
 	principal, ok := identitysdk.PrincipalFromContext(r.Context())
 	if !ok {
 		writeModuleError(w, r, http.StatusUnauthorized, "backend.monitoring.authentication_required")
 		return
 	}
-	if !hasUnrestrictedPermission(principal, monitoringsdk.ActionMonitoringMetricsRead, time.Now()) {
-		writeModuleError(w, r, http.StatusForbidden, "backend.monitoring.metrics_scope_denied")
+	if !hasUnrestrictedPermission(principal, monitoringsdk.ActionMonitoringSnapshotRead, time.Now()) {
+		writeModuleError(w, r, http.StatusForbidden, "backend.monitoring.snapshot_scope_denied")
+		return
+	}
+	snapshot, err := s.binding.Snapshot(r.Context())
+	if err != nil {
+		writeModuleError(w, r, http.StatusServiceUnavailable, "backend.monitoring.snapshot_unavailable")
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	httpresponse.WriteJSON(w, http.StatusOK, s.binding.Metrics(r.Context()))
+	httpresponse.WriteJSON(w, http.StatusOK, snapshot)
 }
 
 func writeModuleError(w http.ResponseWriter, r *http.Request, status int, code string) {

@@ -1,0 +1,119 @@
+groups:
+  - name: domainry-capacity
+    interval: 15s
+    rules:
+      - record: domainry:runtime_process_capacity_utilization_ratio
+        expr: |
+          domainry_runtime_capacity_in_flight{dimension="process"}
+          / (domainry_runtime_capacity_limit{dimension="process"} > 0)
+      - record: domainry:runtime_process_capacity_headroom
+        expr: |
+          clamp_min(
+            domainry_runtime_capacity_limit{dimension="process"}
+            - domainry_runtime_capacity_in_flight{dimension="process"},
+            0
+          )
+      - record: domainry:runtime_rate_capacity_utilization_ratio
+        expr: |
+          domainry_runtime_capacity_rate{dimension="process"}
+          / (domainry_runtime_capacity_rate_limit{dimension="process"} > 0)
+      - record: domainry:runtime_db_pool_utilization_ratio
+        expr: |
+          domainry_runtime_db_pool_connections{state="in_use"}
+          / (domainry_runtime_db_pool_connections{state="max_open"} > 0)
+      - record: domainry:runtime_db_pool_headroom
+        expr: |
+          clamp_min(
+            domainry_runtime_db_pool_connections{state="max_open"}
+            - domainry_runtime_db_pool_connections{state="in_use"},
+            0
+          )
+      - alert: DomainryRuntimeProcessCapacityWarning
+        expr: domainry:runtime_process_capacity_utilization_ratio >= 0.80
+        for: 5m
+        labels: {severity: warning, owner: runtime}
+        annotations:
+          summary: Runtime process capacity is above 80%
+          description: Current in-flight work is approaching the configured process limit. Inspect current, limit, headroom and arrival rate in Domainry Monitor.
+          runbook_url: docs/runbooks/runtime-capacity.md#process-concurrency
+          dashboard_url: /monitor/capacity?owner=runtime&key=http_process
+      - alert: DomainryRuntimeProcessCapacityCritical
+        expr: domainry:runtime_process_capacity_utilization_ratio >= 0.95
+        for: 2m
+        labels: {severity: critical, owner: runtime}
+        annotations:
+          summary: Runtime process capacity is nearly exhausted
+          description: The process concurrency ceiling has less than 5% headroom and requests may be rejected.
+          runbook_url: docs/runbooks/runtime-capacity.md#process-concurrency
+          dashboard_url: /monitor/capacity?owner=runtime&key=http_process
+      - alert: DomainryRuntimeDatabasePoolCritical
+        expr: domainry:runtime_db_pool_utilization_ratio >= 0.95
+        for: 5m
+        labels: {severity: critical, owner: runtime}
+        annotations:
+          summary: Runtime database pool is nearly exhausted
+          description: In-use connections are above 95% of max-open. Check wait rate, slow queries and dependency latency.
+          runbook_url: docs/runbooks/runtime-capacity.md#database-pool
+          dashboard_url: /monitor/capacity?owner=runtime&key=db_pool
+
+  - name: domainry-target-health
+    interval: 15s
+    rules:
+      - alert: DomainryTargetDown
+        expr: up{job="domainry-targets"} == 0
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: Domainry monitoring target is down
+          description: Prometheus cannot scrape the target. Missing observations must be shown as unknown, never as zero or healthy.
+          runbook_url: docs/runbooks/target-down.md
+          dashboard_url: /monitor/services
+      - alert: DomainryTargetSamplesMissing
+        expr: absent_over_time(up{job="domainry-targets"}[2m])
+        for: 1m
+        labels: {severity: critical, owner: monitoring}
+        annotations:
+          summary: Domainry target discovery has no samples
+          description: Check the target inventory and shared Docker network.
+          runbook_url: docs/runbooks/target-down.md#discovery
+          dashboard_url: /monitor/pipeline
+
+  - name: domainry-monitoring-pipeline
+    interval: 15s
+    rules:
+      - alert: DomainryMonitoringBackendDown
+        expr: up{job=~"prometheus|alertmanager|tempo|loki|otel-collector|alloy|grafana"} == 0
+        for: 2m
+        labels: {severity: critical, owner: monitoring}
+        annotations:
+          summary: A Domainry monitoring backend is down
+          description: Business traffic must continue. The Monitor UI must mark the affected signal backend unavailable.
+          runbook_url: docs/runbooks/monitoring-pipeline.md#backend-down
+          dashboard_url: /monitor/pipeline
+      - alert: DomainryCollectorExportFailures
+        expr: increase(otelcol_exporter_send_failed_spans_total[5m]) > 0
+        for: 1m
+        labels: {severity: warning, owner: monitoring}
+        annotations:
+          summary: OTel Collector failed to export spans
+          description: Trace evidence is being lost or delayed before Tempo.
+          runbook_url: docs/runbooks/monitoring-pipeline.md#trace-export
+          dashboard_url: /monitor/pipeline
+      - alert: DomainryCollectorDroppedSpans
+        expr: increase(otelcol_processor_refused_spans_total[5m]) > 0
+        for: 1m
+        labels: {severity: critical, owner: monitoring}
+        annotations:
+          summary: OTel Collector refused spans
+          description: Collector capacity or trace-size limits are dropping evidence.
+          runbook_url: docs/runbooks/monitoring-pipeline.md#trace-drop
+          dashboard_url: /monitor/pipeline
+      - alert: DomainryAlertDeliveryFailed
+        expr: increase(alertmanager_notifications_failed_total[5m]) > 0
+        for: 1m
+        labels: {severity: critical, owner: monitoring}
+        annotations:
+          summary: Alertmanager failed to deliver a notification
+          description: Inspect the primary receiver and verify the fallback notification route.
+          runbook_url: docs/runbooks/monitoring-pipeline.md#notification
+          dashboard_url: /monitor/alerts

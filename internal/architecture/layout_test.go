@@ -22,7 +22,7 @@ func repositoryRoot(t *testing.T) string {
 
 func TestMonitoringUsesLayeredSourceLayout(t *testing.T) {
 	root := repositoryRoot(t)
-	for _, required := range []string{"cmd/monitoring-server", "internal/application/monitoring", "internal/assembly/module", "internal/assembly/saas", "internal/transport/http/module", "internal/transport/http/saas", "module"} {
+	for _, required := range []string{"cmd/monitoring-server", "deploy/private-local/observability", "frontend/src", "internal/application/monitoring", "internal/assembly/module", "internal/assembly/saas", "internal/infrastructure/observability", "internal/transport/http/module", "internal/transport/http/saas", "module"} {
 		if info, err := os.Stat(filepath.Join(root, required)); err != nil || !info.IsDir() {
 			t.Errorf("required Monitoring boundary %q is missing", required)
 		}
@@ -40,7 +40,7 @@ func TestRepositoryAndAssemblyExposeOnlyCanonicalEntrypoints(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rootAllowed := map[string]bool{"cmd": true, "docs": true, "internal": true, "module": true}
+	rootAllowed := map[string]bool{"cmd": true, "deploy": true, "docs": true, "frontend": true, "internal": true, "module": true, "saas": true}
 	for _, entry := range rootEntries {
 		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
 			continue
@@ -66,7 +66,7 @@ func TestRepositoryAndAssemblyExposeOnlyCanonicalEntrypoints(t *testing.T) {
 
 func TestPublicPackagesRemainThinFacades(t *testing.T) {
 	root := repositoryRoot(t)
-	for _, name := range []string{"module"} {
+	for _, name := range []string{"module", "saas"} {
 		entries, err := os.ReadDir(filepath.Join(root, name))
 		if err != nil {
 			t.Fatal(err)
@@ -132,13 +132,22 @@ func TestMonitoringUsesTaggedDependencies(t *testing.T) {
 	}
 }
 
-func TestMonitoringOwnsNoPersistenceOrMigrations(t *testing.T) {
+func TestMonitoringObservabilityInfrastructureOwnsNoBusinessPersistence(t *testing.T) {
 	root := repositoryRoot(t)
 	for _, forbidden := range []string{
-		"internal/infrastructure", "internal/persistence", "internal/repository", "internal/migration", "migrations",
+		"internal/infrastructure/persistence", "internal/persistence", "internal/repository", "internal/migration", "migrations",
 	} {
 		if _, err := os.Stat(filepath.Join(root, forbidden)); !os.IsNotExist(err) {
 			t.Errorf("Monitoring must not own persistence boundary %q", forbidden)
+		}
+	}
+	infrastructureEntries, err := os.ReadDir(filepath.Join(root, "internal", "infrastructure"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range infrastructureEntries {
+		if !entry.IsDir() || entry.Name() != "observability" {
+			t.Errorf("Monitoring infrastructure may contain only observability adapters; found %q", entry.Name())
 		}
 	}
 	content, err := os.ReadFile(filepath.Join(root, "go.mod"))

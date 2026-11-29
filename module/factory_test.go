@@ -3,67 +3,57 @@ package module
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/domainry/domainry-foundation/modulehttp"
 	monitoringsdk "github.com/domainry/domainry-monitoring-sdk"
+	"github.com/domainry/domainry-monitoring-sdk/contract"
 	"github.com/domainry/domainry-monitoring-sdk/modulehost"
 )
 
-type hostStub struct{}
+type hostStub struct{ provider modulehost.Provider }
 
-func (hostStub) Identity() modulehost.Identity {
-	return modulehost.Identity{TemplateID: "template", TemplateVersion: "v1"}
-}
-func (hostStub) Storage() modulehost.Storage     { return storageStub{} }
-func (hostStub) Migration() modulehost.Migration { return migrationStub{} }
-func (hostStub) Scheduler() modulehost.Component {
-	return componentStub{value: map[string]any{"runtime_available": true, "unresolved_dead_letters": 1}}
-}
-func (hostStub) Lifecycle() modulehost.Component {
-	return componentStub{value: map[string]any{"warning": true}}
-}
-func (hostStub) Metrics() modulehost.Metrics { return metricsStub{} }
-
-type storageStub struct{}
-
-func (storageStub) Status(context.Context) (map[string]any, error) {
-	return map[string]any{"ping": "ok"}, nil
-}
-func (storageStub) Readiness(context.Context) error { return nil }
-
-type migrationStub struct{}
-
-func (migrationStub) Status(context.Context) (modulehost.Status, error) {
-	return modulehost.Status{Current: true, Payload: map[string]any{"current": true}}, nil
-}
-func (migrationStub) Readiness(context.Context) error              { return nil }
-func (migrationStub) Telemetry(context.Context) (int, bool, error) { return 0, true, nil }
-
-type componentStub struct {
-	value map[string]any
-	err   error
+func (host hostStub) Identity() contract.Identity {
+	return contract.Identity{InstallationID: "installation", DeploymentID: "deployment", ServiceName: "runtime", ServiceVersion: "test"}
 }
 
-func (s componentStub) Observe(context.Context) (map[string]any, error) { return s.value, s.err }
+func (host hostStub) Providers() []modulehost.Provider { return []modulehost.Provider{host.provider} }
 
-type metricsStub struct{}
-
-func (metricsStub) Observe(context.Context) (map[string]any, map[string]string) {
-	return map[string]any{"objects": 2}, map[string]string{"audit": "unavailable"}
+type providerStub struct {
+	descriptor contract.OwnerDescriptor
+	at         time.Time
 }
 
-func TestModuleAggregatesHealthAndMetrics(t *testing.T) {
-	binding, err := NewFactory(Options{}).OpenModule(t.Context(), monitoringsdk.ApplicationRef{RuntimeID: "runtime"}, hostStub{})
+func (provider providerStub) Descriptor() contract.OwnerDescriptor { return provider.descriptor }
+
+func (provider providerStub) Observe(context.Context) (contract.OwnerObservation, error) {
+	return contract.OwnerObservation{
+		Descriptor: provider.descriptor,
+		ObservedAt: provider.at,
+		Status:     contract.OwnerStatusHealthy,
+		Capacities: []contract.CapacityObservation{{
+			Key: "runtime.http_in_flight", Owner: "runtime", ResourceKind: "concurrency",
+			Meta:    contract.AvailableMeta(provider.at, "runtime_counter", "count", 0),
+			Current: contract.Number(2), ConfiguredLimit: contract.Number(10), State: contract.CapacityStateNormal, ThresholdProfile: "runtime.concurrency",
+		}},
+		Queues: []contract.QueueObservation{}, Dependencies: []contract.DependencyObservation{},
+		SLOInputs: []contract.SLOInput{}, Controls: []contract.ControlDescriptor{},
+	}, nil
+}
+
+func TestModuleCollectsTypedSnapshot(t *testing.T) {
+	at := time.Now().UTC()
+	descriptor := contract.SealOwnerDescriptor(contract.OwnerDescriptor{
+		Owner: "runtime", Module: "runtime", Service: "runtime", Topology: "module", FreshnessSeconds: 60,
+		CapacityKeys: []string{"runtime.http_in_flight"}, QueueKeys: []string{}, DependencyKeys: []string{}, SLOKeys: []string{}, ControlKeys: []string{},
+	})
+	binding, err := NewFactory(Options{}).OpenModule(t.Context(), monitoringsdk.ApplicationRef{RuntimeID: "runtime"}, hostStub{provider: providerStub{descriptor: descriptor, at: at}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	health := binding.Health(t.Context())
-	if health["status"] != "degraded" {
-		t.Fatalf("health=%#v", health)
-	}
-	metrics := binding.Metrics(t.Context())
-	if metrics["objects"] != 2 || metrics["errors"] == nil {
-		t.Fatalf("metrics=%#v", metrics)
+	snapshot, err := binding.Snapshot(t.Context())
+	if err != nil || snapshot.ContractVersion != contract.Version || len(snapshot.Owners) != 1 || len(snapshot.Owners[0].Capacities) != 1 {
+		t.Fatalf("snapshot=%+v err=%v", snapshot, err)
 	}
 	provider, ok := binding.(modulehttp.Provider)
 	if !ok || len(provider.HTTPAdapters()) != 1 {
@@ -74,7 +64,7 @@ func TestModuleAggregatesHealthAndMetrics(t *testing.T) {
 	}
 }
 
-func TestModuleRejectsIncompleteHost(t *testing.T) {
+func TestModuleRejectsMissingHost(t *testing.T) {
 	if _, err := NewFactory(Options{}).OpenModule(t.Context(), monitoringsdk.ApplicationRef{RuntimeID: "runtime"}, nil); err == nil {
 		t.Fatal("nil host accepted")
 	}

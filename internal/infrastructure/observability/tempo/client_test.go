@@ -1,0 +1,143 @@
+package tempo
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	monitoring "github.com/domainry/domainry-monitoring/internal/application/monitoring"
+)
+
+const testTraceID = "4bf92f3577b34da6a3ce929d0e0e4736"
+
+func TestSearchCompilesBoundedFiltersAndProjectsStableSummaries(t *testing.T) {
+	queries := make(chan url.Values, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		queries <- request.URL.Query()
+		_ = json.NewEncoder(response).Encode(map[string]any{
+			"traces": []map[string]any{{
+				"traceID": testTraceID, "rootServiceName": "domainry-runtime", "rootTraceName": "POST /agent/runs",
+				"startTimeUnixNano": "1795946400000000000", "durationMs": 812.5,
+				"spanSets": []map[string]any{{"spans": []map[string]string{{"status": "STATUS_CODE_ERROR"}}}},
+			}},
+			"metrics": map[string]any{"inspectedTraces": 120, "inspectedBytes": "4096"},
+		})
+	}))
+	t.Cleanup(server.Close)
+	client, err := NewClient(Config{Endpoint: server.URL, HTTPClient: server.Client()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	end := time.Date(2026, 11, 29, 15, 0, 0, 0, time.UTC)
+	result, err := client.Search(t.Context(), monitoring.TraceSearch{
+		Start: end.Add(-time.Hour), End: end, Limit: 50, Service: "domainry-runtime", Owner: "agent", Status: monitoring.TraceStatusError,
+		MinimumDuration: 500 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	query := <-queries
+	traceQL := query.Get("q")
+	for _, fragment := range []string{`resource.service.name = "domainry-runtime"`, `span.domainry.owner = "agent"`, `span:status = error`, `trace:duration >= 500ms`, `most_recent = true`} {
+		if !strings.Contains(traceQL, fragment) {
+			t.Fatalf("TraceQL %q missing %q", traceQL, fragment)
+		}
+	}
+	if query.Get("limit") != "50" || len(result.Traces) != 1 || result.Traces[0].Status != monitoring.TraceStatusError || result.InspectedBytes != 4096 || result.InspectedTrace != 120 {
+		t.Fatalf("query=%v result=%#v", query, result)
+	}
+}
+
+func TestSearchRejectsArbitraryTraceQLAndUnboundedRanges(t *testing.T) {
+	end := time.Now().UTC()
+	for _, search := range []monitoring.TraceSearch{
+		{Start: end.Add(-25 * time.Hour), End: end, Limit: 10},
+		{Start: end.Add(-time.Hour), End: end, Limit: 201},
+		{Start: end.Add(-time.Hour), End: end, Limit: 10, Owner: `agent" } | count() > 0`},
+	} {
+		if _, err := compileSearch(search); err == nil {
+			t.Fatalf("invalid search accepted: %#v", search)
+		}
+	}
+}
+
+func TestTraceProjectsTreeWaterfallSafeAttributesAndLinks(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		if request.URL.Path != "/api/traces/"+testTraceID {
+			t.Fatalf("path=%s", request.URL.Path)
+		}
+		_, _ = response.Write([]byte(traceFixture))
+	}))
+	t.Cleanup(server.Close)
+	client, err := NewClient(Config{Endpoint: server.URL, HTTPClient: server.Client()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	trace, err := client.Trace(t.Context(), testTraceID, time.Time{}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if trace.RootSpanID != "0000000000000001" || trace.RootService != "domainry-runtime" || trace.Status != monitoring.TraceStatusError || trace.DurationMillis != 4000 {
+		t.Fatalf("trace=%#v", trace)
+	}
+	if len(trace.CriticalPathSpanIDs) != 2 || trace.CriticalPathSpanIDs[1] != "0000000000000003" {
+		t.Fatalf("critical path=%v", trace.CriticalPathSpanIDs)
+	}
+	if len(trace.LinkedExecutions) != 1 || trace.LinkedExecutions[0].ExecutionID != "execution-2" {
+		t.Fatalf("links=%#v", trace.LinkedExecutions)
+	}
+	model := trace.Spans[2]
+	if model.Service != "domainry-agent" || model.Attributes["gen_ai.request.model"] != "gpt-domainry" {
+		t.Fatalf("model span=%#v", model)
+	}
+	if _, leaked := model.Attributes["gen_ai.prompt"]; leaked {
+		t.Fatalf("sensitive prompt leaked: %#v", model.Attributes)
+	}
+}
+
+func TestClientBoundsResponsesAndDoesNotCopyBackendBody(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/api/search" {
+			response.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = response.Write([]byte("secret-tempo-body"))
+			return
+		}
+		_, _ = response.Write([]byte(strings.Repeat("x", 65)))
+	}))
+	t.Cleanup(server.Close)
+	client, err := NewClient(Config{Endpoint: server.URL, HTTPClient: server.Client(), MaxResponseBytes: 64})
+	if err != nil {
+		t.Fatal(err)
+	}
+	end := time.Now().UTC()
+	_, err = client.Search(t.Context(), monitoring.TraceSearch{Start: end.Add(-time.Hour), End: end, Limit: 10})
+	if err == nil || strings.Contains(err.Error(), "secret-tempo-body") {
+		t.Fatalf("search error=%v", err)
+	}
+	_, err = client.Trace(t.Context(), testTraceID, time.Time{}, time.Time{})
+	if err == nil || !strings.Contains(err.Error(), "exceeds 64 bytes") {
+		t.Fatalf("trace error=%v", err)
+	}
+}
+
+const traceFixture = `{
+  "batches": [
+    {
+      "resource": {"attributes": [{"key":"service.name","value":{"stringValue":"domainry-runtime"}}]},
+      "scopeSpans": [{"spans": [
+        {"traceId":"4bf92f3577b34da6a3ce929d0e0e4736","spanId":"0000000000000001","name":"POST /agent/runs","kind":"SPAN_KIND_SERVER","startTimeUnixNano":"1000000000","endTimeUnixNano":"5000000000","attributes":[{"key":"domainry.owner","value":{"stringValue":"runtime"}}],"status":{"code":"STATUS_CODE_OK"}},
+        {"traceId":"4bf92f3577b34da6a3ce929d0e0e4736","spanId":"0000000000000002","parentSpanId":"0000000000000001","name":"SQL select","kind":"SPAN_KIND_CLIENT","startTimeUnixNano":"2000000000","endTimeUnixNano":"3000000000","attributes":[{"key":"db.statement","value":{"stringValue":"SELECT secret FROM private"}},{"key":"db.system.name","value":{"stringValue":"sqlite"}}],"status":{"code":2}}
+      ]}]
+    },
+    {
+      "resource": {"attributes": [{"key":"service.name","value":{"stringValue":"domainry-agent"}}]},
+      "scopeSpans": [{"spans": [
+        {"traceId":"4bf92f3577b34da6a3ce929d0e0e4736","spanId":"0000000000000003","parentSpanId":"0000000000000001","name":"model.generate","kind":"SPAN_KIND_CLIENT","startTimeUnixNano":"2500000000","endTimeUnixNano":"4500000000","attributes":[{"key":"domainry.owner","value":{"stringValue":"agent"}},{"key":"domainry.module","value":{"stringValue":"agent"}},{"key":"gen_ai.request.model","value":{"stringValue":"gpt-domainry"}},{"key":"gen_ai.prompt","value":{"stringValue":"customer secret"}}],"status":{"code":"STATUS_CODE_UNSET"},"links":[{"traceId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","spanId":"0000000000000009","attributes":[{"key":"domainry.execution_id","value":{"stringValue":"execution-2"}}]}]}
+      ]}]
+    }
+  ]
+}`

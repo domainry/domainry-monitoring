@@ -9,7 +9,7 @@ import (
 
 // hasUnrestrictedPermission requires both halves of one exact Permission:
 // its function grant and the data policy for the same resource/action. A
-// Monitoring metrics snapshot aggregates the whole Runtime and has no row,
+// Monitoring snapshot aggregates the whole Runtime and has no row,
 // owner, or organization facts that could safely implement a narrower scope,
 // so only canonical `all` is meaningful. Every narrower or unrecognized
 // policy fails closed at the resource-owning handler boundary.

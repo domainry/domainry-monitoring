@@ -1,0 +1,211 @@
+package saas
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	monitoring "github.com/domainry/domainry-monitoring/internal/application/monitoring"
+)
+
+type productMetricReader struct{ at time.Time }
+
+func (reader productMetricReader) Instant(_ context.Context, key monitoring.MetricQueryKey, _ time.Time) (monitoring.InstantMetricResult, error) {
+	labels := map[string]string{"service_name": "domainry-runtime", "instance": "runtime:8083"}
+	switch key {
+	case monitoring.MetricProcessCapacityCurrent:
+		return monitoring.InstantMetricResult{Availability: monitoring.SignalAvailable, Samples: []monitoring.MetricSample{{Labels: labels, ObservedAt: reader.at, Value: 4}}}, nil
+	case monitoring.MetricProcessCapacityLimit:
+		return monitoring.InstantMetricResult{Availability: monitoring.SignalAvailable, Samples: []monitoring.MetricSample{{Labels: labels, ObservedAt: reader.at, Value: 10}}}, nil
+	case monitoring.MetricDatabasePoolCurrent:
+		return monitoring.InstantMetricResult{Availability: monitoring.SignalAvailable, Samples: []monitoring.MetricSample{{Labels: labels, ObservedAt: reader.at, Value: 2}}}, nil
+	case monitoring.MetricDatabasePoolLimit:
+		return monitoring.InstantMetricResult{Availability: monitoring.SignalAvailable, Samples: []monitoring.MetricSample{{Labels: labels, ObservedAt: reader.at, Value: 8}}}, nil
+	case monitoring.MetricMonitoringBackendHealth:
+		jobs := []string{"prometheus", "alertmanager", "tempo", "loki", "otel-collector", "alloy"}
+		result := monitoring.InstantMetricResult{Availability: monitoring.SignalAvailable}
+		for _, job := range jobs {
+			result.Samples = append(result.Samples, monitoring.MetricSample{Labels: map[string]string{"job": job}, ObservedAt: reader.at, Value: 1})
+		}
+		return result, nil
+	case monitoring.MetricTargetHealth:
+		return monitoring.InstantMetricResult{Availability: monitoring.SignalAvailable, Samples: []monitoring.MetricSample{{Labels: map[string]string{"job": "domainry-targets"}, ObservedAt: reader.at, Value: 1}}}, nil
+	default:
+		return monitoring.InstantMetricResult{}, nil
+	}
+}
+
+type productAlertReader struct{}
+
+func (productAlertReader) Active(context.Context) ([]monitoring.AlertView, error) {
+	return []monitoring.AlertView{}, nil
+}
+
+type productTraceReader struct{ at time.Time }
+
+func (reader productTraceReader) Search(_ context.Context, search monitoring.TraceSearch) (monitoring.TraceSearchResult, error) {
+	return monitoring.TraceSearchResult{Traces: []monitoring.TraceSummary{{
+		TraceID: "0123456789abcdef0123456789abcdef", RootService: "domainry-runtime", RootName: "GET /api/orders", StartedAt: reader.at, DurationMillis: 25, Status: search.Status,
+	}}}, nil
+}
+
+type productLogReader struct{}
+
+func (productLogReader) TraceLogs(_ context.Context, _ string, start, _ time.Time, _ int) ([]monitoring.TraceLog, error) {
+	return []monitoring.TraceLog{{Timestamp: start, Service: "domainry-runtime", Line: "request failed"}}, nil
+}
+
+type productLinkBuilder struct{}
+
+func (productLinkBuilder) Trace(traceID string, start, end time.Time) (monitoring.TraceLink, error) {
+	return monitoring.TraceLink{TraceID: traceID, StartedAt: start, EndedAt: end, GrafanaURL: "http://127.0.0.1:3000/explore?fixed=1"}, nil
+}
+
+func productQueries(t *testing.T) *monitoring.QueryService {
+	t.Helper()
+	at := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	service, err := monitoring.NewQueryService(monitoring.QueryDependencies{
+		Metrics: productMetricReader{at: at}, Alerts: productAlertReader{}, Traces: productTraceReader{at: at}, Logs: productLogReader{}, Links: productLinkBuilder{}, Now: func() time.Time { return at },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return service
+}
+
+func TestProductReadAPIRequiresAuthUnlessLocalReadOnlyIsExplicit(t *testing.T) {
+	protected, err := New(Options{Queries: productQueries(t), ProductGuard: testProductGuard(map[string]bool{
+		monitoring.PermissionOverviewRead: true,
+	})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := httptest.NewRecorder()
+	protected.Routes().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/monitoring/v2/overview", nil))
+	if response.Code != http.StatusUnauthorized {
+		t.Fatalf("protected status=%d body=%s", response.Code, response.Body.String())
+	}
+	forbidden := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "/api/monitoring/v2/capacities", nil)
+	request.Header.Set("Authorization", "Bearer user-session")
+	protected.Routes().ServeHTTP(forbidden, request)
+	if forbidden.Code != http.StatusForbidden {
+		t.Fatalf("cross-permission status=%d body=%s", forbidden.Code, forbidden.Body.String())
+	}
+	authorized := httptest.NewRecorder()
+	request = httptest.NewRequest(http.MethodGet, "/api/monitoring/v2/overview", nil)
+	request.Header.Set("Authorization", "Bearer user-session")
+	protected.Routes().ServeHTTP(authorized, request)
+	if authorized.Code != http.StatusOK {
+		t.Fatalf("authorized status=%d body=%s", authorized.Code, authorized.Body.String())
+	}
+
+	local, err := New(Options{Queries: productQueries(t), AllowUnauthenticatedRead: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response = httptest.NewRecorder()
+	local.Routes().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/monitoring/v2/overview", nil))
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"capacities"`) || !strings.Contains(response.Body.String(), `"pipeline"`) {
+		t.Fatalf("local status=%d body=%s", response.Code, response.Body.String())
+	}
+}
+
+func testProductGuard(permissions map[string]bool) ProductGuard {
+	return func(permission string, next http.Handler) http.Handler {
+		return http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+			if request.Header.Get("Authorization") != "Bearer user-session" {
+				http.Error(response, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+			if !permissions[permission] {
+				http.Error(response, "forbidden", http.StatusForbidden)
+				return
+			}
+			next.ServeHTTP(response, request)
+		})
+	}
+}
+
+func TestProductTraceAPIRejectsArbitraryQueryAndReturnsFixedLink(t *testing.T) {
+	handler, err := New(Options{Queries: productQueries(t), AllowUnauthenticatedRead: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	invalid := httptest.NewRecorder()
+	handler.Routes().ServeHTTP(invalid, httptest.NewRequest(http.MethodGet, "/api/monitoring/v2/traces?start=bad&end=bad&limit=10&traceql=%7B%7D", nil))
+	if invalid.Code != http.StatusBadRequest || strings.Contains(invalid.Body.String(), "traceql") {
+		t.Fatalf("invalid status=%d body=%s", invalid.Code, invalid.Body.String())
+	}
+
+	valid := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "/api/monitoring/v2/traces?start=2026-11-29T11%3A00%3A00Z&end=2026-11-29T12%3A00%3A00Z&limit=10&status=error", nil)
+	handler.Routes().ServeHTTP(valid, request)
+	if valid.Code != http.StatusOK || !strings.Contains(valid.Body.String(), `"grafana_url":"http://127.0.0.1:3000/explore?fixed=1"`) {
+		t.Fatalf("valid status=%d body=%s", valid.Code, valid.Body.String())
+	}
+
+	link := httptest.NewRecorder()
+	handler.Routes().ServeHTTP(link, httptest.NewRequest(http.MethodGet, "/api/monitoring/v2/traces/0123456789abcdef0123456789abcdef/link", nil))
+	if link.Code != http.StatusOK || !strings.Contains(link.Body.String(), `"grafana_url"`) {
+		t.Fatalf("link status=%d body=%s", link.Code, link.Body.String())
+	}
+}
+
+func TestProductRoutesDeclareExactPermissions(t *testing.T) {
+	guard := func(permission string, next http.Handler) http.Handler {
+		return http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+			response.Header().Set("X-Test-Permission", permission)
+			next.ServeHTTP(response, request)
+		})
+	}
+	handler, err := New(Options{Queries: productQueries(t), ProductGuard: guard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	window := "start=2026-11-29T11%3A00%3A00Z&end=2026-11-29T12%3A00%3A00Z&limit=10"
+	tests := []struct{ path, permission string }{
+		{path: "/api/monitoring/v2/overview", permission: monitoring.PermissionOverviewRead},
+		{path: "/api/monitoring/v2/services", permission: monitoring.PermissionOverviewRead},
+		{path: "/api/monitoring/v2/modules", permission: monitoring.PermissionOverviewRead},
+		{path: "/api/monitoring/v2/capacities", permission: monitoring.PermissionCapacityRead},
+		{path: "/api/monitoring/v2/queues", permission: monitoring.PermissionCapacityRead},
+		{path: "/api/monitoring/v2/diagnoses", permission: monitoring.PermissionOverviewRead},
+		{path: "/api/monitoring/v2/alerts", permission: monitoring.PermissionAlertRead},
+		{path: "/api/monitoring/v2/traces?" + window, permission: monitoring.PermissionTraceRead},
+		{path: "/api/monitoring/v2/traces/0123456789abcdef0123456789abcdef/link", permission: monitoring.PermissionTraceRead},
+		{path: "/api/monitoring/v2/logs?trace_id=0123456789abcdef0123456789abcdef&" + window, permission: monitoring.PermissionLogRead},
+		{path: "/api/monitoring/v2/pipeline", permission: monitoring.PermissionPipelineRead},
+	}
+	for _, test := range tests {
+		response := httptest.NewRecorder()
+		handler.Routes().ServeHTTP(response, httptest.NewRequest(http.MethodGet, test.path, nil))
+		if response.Header().Get("X-Test-Permission") != test.permission {
+			t.Errorf("route %s permission=%q want=%q", test.path, response.Header().Get("X-Test-Permission"), test.permission)
+		}
+	}
+}
+
+func TestWebHandlerServesSPAWithSecurityHeaders(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "index.html"), []byte("<main>Domainry Monitor</main>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	handler, err := New(Options{WebRoot: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := httptest.NewRecorder()
+	handler.Routes().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/monitor/capacity", nil))
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "Domainry Monitor") {
+		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
+	}
+	if !strings.Contains(response.Header().Get("Content-Security-Policy"), "frame-ancestors 'none'") || response.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("headers=%v", response.Header())
+	}
+}

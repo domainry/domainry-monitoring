@@ -1,0 +1,96 @@
+package prometheus
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	monitoring "github.com/domainry/domainry-monitoring/internal/application/monitoring"
+)
+
+func TestInstantUsesFixedCatalogAndPreservesMissingAsUnknown(t *testing.T) {
+	queries := make(chan url.Values, 2)
+	call := 0
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		queries <- request.URL.Query()
+		call++
+		result := []any{}
+		if call == 1 {
+			result = []any{map[string]any{"metric": map[string]string{"instance": "runtime:8083", "dimension": "process"}, "value": []any{1795946400.25, "0.96"}}}
+		}
+		_ = json.NewEncoder(response).Encode(map[string]any{"status": "success", "data": map[string]any{"resultType": "vector", "result": result}})
+	}))
+	t.Cleanup(server.Close)
+	client, err := NewClient(Config{Endpoint: server.URL, HTTPClient: server.Client()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 11, 29, 16, 0, 0, 0, time.UTC)
+	available, err := client.Instant(t.Context(), monitoring.MetricProcessCapacityUtilization, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if available.Availability != monitoring.SignalAvailable || len(available.Samples) != 1 || available.Samples[0].Value != 0.96 {
+		t.Fatalf("available=%#v", available)
+	}
+	if query := <-queries; query.Get("query") != queryCatalog[monitoring.MetricProcessCapacityUtilization] || query.Get("time") == "" {
+		t.Fatalf("query=%v", query)
+	}
+	missing, err := client.Instant(t.Context(), monitoring.MetricProcessCapacityUtilization, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if missing.Availability != monitoring.SignalUnknown || len(missing.Samples) != 0 {
+		t.Fatalf("missing=%#v", missing)
+	}
+	<-queries
+}
+
+func TestRangeRejectsUnboundedInputAndProjectsMatrix(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		_ = json.NewEncoder(response).Encode(map[string]any{
+			"status": "success", "data": map[string]any{"resultType": "matrix", "result": []any{
+				map[string]any{"metric": map[string]string{"service_name": "domainry-runtime"}, "values": [][]any{{1795946400, "0.1"}, {1795946460, "0.2"}}},
+			}},
+		})
+	}))
+	t.Cleanup(server.Close)
+	client, err := NewClient(Config{Endpoint: server.URL, HTTPClient: server.Client()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	end := time.Date(2026, 11, 29, 16, 0, 0, 0, time.UTC)
+	if _, err := client.Range(t.Context(), monitoring.MetricRequestErrorRatio, end.Add(-25*time.Hour), end, time.Minute); err == nil {
+		t.Fatal("unbounded range accepted")
+	}
+	result, err := client.Range(t.Context(), monitoring.MetricRequestErrorRatio, end.Add(-time.Hour), end, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Availability != monitoring.SignalAvailable || len(result.Series) != 1 || len(result.Series[0].Samples) != 2 || result.Series[0].Samples[1].Value != 0.2 {
+		t.Fatalf("result=%#v", result)
+	}
+}
+
+func TestClientRejectsUnsupportedQueryAndDoesNotLeakBackendBody(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, _ *http.Request) {
+		response.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = response.Write([]byte("secret-prometheus-body"))
+	}))
+	t.Cleanup(server.Close)
+	client, err := NewClient(Config{Endpoint: server.URL, HTTPClient: server.Client()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Instant(t.Context(), monitoring.MetricQueryKey("raw_promql"), time.Now()); err == nil {
+		t.Fatal("unsupported query accepted")
+	}
+	_, err = client.Instant(t.Context(), monitoring.MetricTargetHealth, time.Now())
+	if err == nil || strings.Contains(err.Error(), "secret-prometheus-body") {
+		t.Fatalf("error=%v", err)
+	}
+}

@@ -26,8 +26,8 @@ func (*Factory) OpenModule(_ context.Context, application monitoringsdk.Applicat
 	if err := application.Validate(); err != nil {
 		return nil, err
 	}
-	if host == nil || host.Storage() == nil || host.Migration() == nil || host.Scheduler() == nil || host.Lifecycle() == nil || host.Metrics() == nil {
-		return nil, fmt.Errorf("Monitoring host is incomplete")
+	if host == nil {
+		return nil, fmt.Errorf("Monitoring host is required")
 	}
 	result := &binding{runtimeID: application.RuntimeID, host: host}
 	adapter, err := monitoringhttp.NewAdapter(result)

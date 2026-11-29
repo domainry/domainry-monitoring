@@ -1,28 +1,52 @@
 package saas
 
 import (
-	"encoding/json"
 	"errors"
-	"io"
+	"io/fs"
 	stdhttp "net/http"
+	"os"
+	"path"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/domainry/domainry-foundation/httpresponse"
-	monitoringsdk "github.com/domainry/domainry-monitoring-sdk"
-	"github.com/domainry/domainry-monitoring-sdk/contract"
 	monitoringapplication "github.com/domainry/domainry-monitoring/internal/application/monitoring"
 )
 
-const maxRequestBytes = 2 << 20
+// ProductGuard applies Identity authentication and one exact permission to a
+// browser-facing product route. Internal collection endpoints deliberately use
+// the separate service credential boundary below.
+type ProductGuard func(permission string, next stdhttp.Handler) stdhttp.Handler
 
-type Options struct{ BearerToken string }
+type Options struct {
+	Queries                  *monitoringapplication.QueryService
+	WebRoot                  string
+	AllowUnauthenticatedRead bool
+	ProductGuard             ProductGuard
+}
 type Handler struct {
-	token string
-	mux   *stdhttp.ServeMux
+	queries                  *monitoringapplication.QueryService
+	webRoot                  string
+	allowUnauthenticatedRead bool
+	productGuard             ProductGuard
+	mux                      *stdhttp.ServeMux
 }
 
 func New(options Options) (*Handler, error) {
-	handler := &Handler{token: strings.TrimSpace(options.BearerToken), mux: stdhttp.NewServeMux()}
+	handler := &Handler{
+		queries: options.Queries, webRoot: strings.TrimSpace(options.WebRoot),
+		allowUnauthenticatedRead: options.AllowUnauthenticatedRead, productGuard: options.ProductGuard, mux: stdhttp.NewServeMux(),
+	}
+	if handler.queries != nil && !handler.allowUnauthenticatedRead && handler.productGuard == nil {
+		return nil, errors.New("monitoring product Identity guard is required")
+	}
+	if handler.webRoot != "" {
+		info, err := os.Stat(handler.webRoot)
+		if err != nil || !info.IsDir() {
+			return nil, errors.New("monitoring web root is invalid")
+		}
+	}
 	handler.register()
 	return handler, nil
 }
@@ -38,63 +62,167 @@ func (s *Handler) register() {
 	s.mux.HandleFunc("GET /ready", func(w stdhttp.ResponseWriter, _ *stdhttp.Request) {
 		writeJSON(w, stdhttp.StatusOK, map[string]string{"status": "ok"})
 	})
-	s.mux.HandleFunc("GET /monitoring/v1/descriptor", s.auth(s.descriptor))
-	s.mux.HandleFunc("POST /monitoring/v1/health", s.auth(s.health))
-	s.mux.HandleFunc("POST /monitoring/v1/metrics", s.auth(s.metrics))
+	if s.queries != nil {
+		s.mux.Handle("GET /api/monitoring/v2/overview", s.productRead(monitoringapplication.PermissionOverviewRead, stdhttp.HandlerFunc(s.overview)))
+		s.mux.Handle("GET /api/monitoring/v2/services", s.productRead(monitoringapplication.PermissionOverviewRead, stdhttp.HandlerFunc(s.services)))
+		s.mux.Handle("GET /api/monitoring/v2/modules", s.productRead(monitoringapplication.PermissionOverviewRead, stdhttp.HandlerFunc(s.modules)))
+		s.mux.Handle("GET /api/monitoring/v2/capacities", s.productRead(monitoringapplication.PermissionCapacityRead, stdhttp.HandlerFunc(s.capacity)))
+		s.mux.Handle("GET /api/monitoring/v2/queues", s.productRead(monitoringapplication.PermissionCapacityRead, stdhttp.HandlerFunc(s.queues)))
+		s.mux.Handle("GET /api/monitoring/v2/diagnoses", s.productRead(monitoringapplication.PermissionOverviewRead, stdhttp.HandlerFunc(s.diagnoses)))
+		s.mux.Handle("GET /api/monitoring/v2/alerts", s.productRead(monitoringapplication.PermissionAlertRead, stdhttp.HandlerFunc(s.alerts)))
+		s.mux.Handle("GET /api/monitoring/v2/traces", s.productRead(monitoringapplication.PermissionTraceRead, stdhttp.HandlerFunc(s.traces)))
+		s.mux.Handle("GET /api/monitoring/v2/traces/{traceID}/link", s.productRead(monitoringapplication.PermissionTraceRead, stdhttp.HandlerFunc(s.traceLink)))
+		s.mux.Handle("GET /api/monitoring/v2/logs", s.productRead(monitoringapplication.PermissionLogRead, stdhttp.HandlerFunc(s.logs)))
+		s.mux.Handle("GET /api/monitoring/v2/pipeline", s.productRead(monitoringapplication.PermissionPipelineRead, stdhttp.HandlerFunc(s.pipeline)))
+	}
+	if s.webRoot != "" {
+		s.mux.Handle("GET /", s.web())
+	}
 }
 
-func (s *Handler) auth(next stdhttp.HandlerFunc) stdhttp.HandlerFunc {
-	return func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
-		if s.token != "" && r.Header.Get("Authorization") != "Bearer "+s.token {
-			httpresponse.WriteError(w, r, httpresponse.Failure{Status: stdhttp.StatusUnauthorized, Code: "monitoring.unauthorized"})
+func (s *Handler) productRead(permission string, next stdhttp.Handler) stdhttp.Handler {
+	if s.allowUnauthenticatedRead {
+		return next
+	}
+	return s.productGuard(permission, next)
+}
+
+func (s *Handler) overview(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+	writeJSON(w, stdhttp.StatusOK, s.queries.Overview(r.Context()))
+}
+
+func (s *Handler) services(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+	writeJSON(w, stdhttp.StatusOK, s.queries.Services(r.Context()))
+}
+
+func (s *Handler) modules(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+	writeJSON(w, stdhttp.StatusOK, s.queries.Modules(r.Context()))
+}
+
+func (s *Handler) capacity(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+	writeJSON(w, stdhttp.StatusOK, s.queries.Capacity(r.Context()))
+}
+
+func (s *Handler) queues(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+	writeJSON(w, stdhttp.StatusOK, s.queries.Queues(r.Context()))
+}
+
+func (s *Handler) diagnoses(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+	writeJSON(w, stdhttp.StatusOK, s.queries.Capacity(r.Context()))
+}
+
+func (s *Handler) alerts(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+	alerts, err := s.queries.Alerts(r.Context())
+	if err != nil {
+		httpresponse.WriteError(w, r, httpresponse.Failure{Status: stdhttp.StatusServiceUnavailable, Code: "monitoring.alerts_unavailable"})
+		return
+	}
+	writeJSON(w, stdhttp.StatusOK, map[string]any{"alerts": alerts})
+}
+
+func (s *Handler) traces(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+	search, err := traceSearchFromRequest(r)
+	if err != nil {
+		httpresponse.WriteError(w, r, httpresponse.Failure{Status: stdhttp.StatusBadRequest, Code: "monitoring.trace_query_invalid"})
+		return
+	}
+	result, err := s.queries.SearchTraces(r.Context(), search)
+	if err != nil {
+		httpresponse.WriteError(w, r, httpresponse.Failure{Status: stdhttp.StatusServiceUnavailable, Code: "monitoring.traces_unavailable"})
+		return
+	}
+	writeJSON(w, stdhttp.StatusOK, result)
+}
+
+func (s *Handler) traceLink(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+	link, err := s.queries.TraceLink(r.PathValue("traceID"))
+	if err != nil {
+		httpresponse.WriteError(w, r, httpresponse.Failure{Status: stdhttp.StatusBadRequest, Code: "monitoring.trace_id_invalid"})
+		return
+	}
+	writeJSON(w, stdhttp.StatusOK, link)
+}
+
+func (s *Handler) logs(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+	query := r.URL.Query()
+	start, startErr := time.Parse(time.RFC3339Nano, query.Get("start"))
+	end, endErr := time.Parse(time.RFC3339Nano, query.Get("end"))
+	limit, limitErr := strconv.Atoi(query.Get("limit"))
+	traceID := strings.TrimSpace(query.Get("trace_id"))
+	if startErr != nil || endErr != nil || limitErr != nil || traceID == "" || !end.After(start) || end.Sub(start) > time.Hour || limit < 1 || limit > 1000 {
+		httpresponse.WriteError(w, r, httpresponse.Failure{Status: stdhttp.StatusBadRequest, Code: "monitoring.log_query_invalid"})
+		return
+	}
+	logs, err := s.queries.TraceLogs(r.Context(), traceID, start, end, limit)
+	if err != nil {
+		httpresponse.WriteError(w, r, httpresponse.Failure{Status: stdhttp.StatusServiceUnavailable, Code: "monitoring.logs_unavailable"})
+		return
+	}
+	writeJSON(w, stdhttp.StatusOK, map[string]any{"logs": logs})
+}
+
+func (s *Handler) pipeline(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+	writeJSON(w, stdhttp.StatusOK, s.queries.Pipeline(r.Context()))
+}
+
+func traceSearchFromRequest(r *stdhttp.Request) (monitoringapplication.TraceSearch, error) {
+	query := r.URL.Query()
+	start, err := time.Parse(time.RFC3339Nano, query.Get("start"))
+	if err != nil {
+		return monitoringapplication.TraceSearch{}, errors.New("trace start is invalid")
+	}
+	end, err := time.Parse(time.RFC3339Nano, query.Get("end"))
+	if err != nil {
+		return monitoringapplication.TraceSearch{}, errors.New("trace end is invalid")
+	}
+	limit, err := strconv.Atoi(query.Get("limit"))
+	if err != nil {
+		return monitoringapplication.TraceSearch{}, errors.New("trace limit is invalid")
+	}
+	minimumDuration := time.Duration(0)
+	if encoded := strings.TrimSpace(query.Get("min_duration_ms")); encoded != "" {
+		milliseconds, parseErr := strconv.ParseFloat(encoded, 64)
+		if parseErr != nil || milliseconds < 0 || milliseconds > float64((24*time.Hour)/time.Millisecond) {
+			return monitoringapplication.TraceSearch{}, errors.New("trace duration is invalid")
+		}
+		minimumDuration = time.Duration(milliseconds * float64(time.Millisecond))
+	}
+	search := monitoringapplication.TraceSearch{
+		Start: start, End: end, Limit: limit, Service: query.Get("service"), Status: monitoringapplication.TraceStatus(query.Get("status")), MinimumDuration: minimumDuration,
+	}
+	return search, nil
+}
+
+func (s *Handler) web() stdhttp.Handler {
+	root := os.DirFS(s.webRoot)
+	files := stdhttp.FileServer(stdhttp.FS(root))
+	return stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "same-origin")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+		name := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
+		if name == "" {
+			name = "index.html"
+		}
+		if _, err := fs.Stat(root, name); err != nil {
+			name = "index.html"
+		}
+		if name == "index.html" {
+			payload, err := fs.ReadFile(root, name)
+			if err != nil {
+				stdhttp.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.WriteHeader(stdhttp.StatusOK)
+			_, _ = w.Write(payload)
 			return
 		}
-		next(w, r)
-	}
-}
-
-func (*Handler) descriptor(w stdhttp.ResponseWriter, _ *stdhttp.Request) {
-	writeJSON(w, stdhttp.StatusOK, monitoringsdk.Descriptor{ProtocolVersion: monitoringsdk.ProtocolVersionV1, Mode: monitoringsdk.DeploymentModeSaaS, Capabilities: []string{"health", "metrics", "readiness", "migration_telemetry"}})
-}
-
-func (*Handler) health(w stdhttp.ResponseWriter, r *stdhttp.Request) {
-	var input contract.HealthRequest
-	if err := decodeJSON(w, r, &input); err != nil {
-		return
-	}
-	if strings.TrimSpace(input.RuntimeID) == "" {
-		httpresponse.WriteError(w, r, httpresponse.Failure{Status: stdhttp.StatusBadRequest, Code: "monitoring.runtime_id_required"})
-		return
-	}
-	writeJSON(w, stdhttp.StatusOK, monitoringapplication.EvaluateHealth(input))
-}
-
-func (*Handler) metrics(w stdhttp.ResponseWriter, r *stdhttp.Request) {
-	var input contract.MetricsRequest
-	if err := decodeJSON(w, r, &input); err != nil {
-		return
-	}
-	if strings.TrimSpace(input.RuntimeID) == "" {
-		httpresponse.WriteError(w, r, httpresponse.Failure{Status: stdhttp.StatusBadRequest, Code: "monitoring.runtime_id_required"})
-		return
-	}
-	writeJSON(w, stdhttp.StatusOK, monitoringapplication.EvaluateMetrics(input))
-}
-
-func decodeJSON(w stdhttp.ResponseWriter, r *stdhttp.Request, target any) error {
-	reader := stdhttp.MaxBytesReader(w, r.Body, maxRequestBytes)
-	decoder := json.NewDecoder(reader)
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(target); err != nil {
-		httpresponse.WriteError(w, r, httpresponse.Failure{Status: stdhttp.StatusBadRequest, Code: "monitoring.request_invalid", Cause: err})
-		return err
-	}
-	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		err = errors.New("multiple JSON values")
-		httpresponse.WriteError(w, r, httpresponse.Failure{Status: stdhttp.StatusBadRequest, Code: "monitoring.request_invalid", Cause: err})
-		return err
-	}
-	return nil
+		clone := r.Clone(r.Context())
+		clone.URL.Path = "/" + name
+		files.ServeHTTP(w, clone)
+	})
 }
 
 func writeJSON(w stdhttp.ResponseWriter, status int, value any) {

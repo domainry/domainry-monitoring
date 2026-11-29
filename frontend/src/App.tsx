@@ -1,0 +1,320 @@
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react"
+import {
+  Activity, AlertTriangle, ArrowUpRight, BellRing, Boxes, CheckCircle2, ChevronRight,
+  CircleGauge, DatabaseZap, ExternalLink, Gauge, GitBranch, HardDrive, LayoutDashboard,
+  Menu, Network, RefreshCw, Search, ServerCog, ShieldAlert, TimerReset, X,
+} from "lucide-react"
+import { MonitorAPIError, readAlerts, readCapacity, readOverview, readPipeline, readServices, readTraceLink, searchTraces } from "./api"
+import {
+  availabilityLabel, formatBytes, formatDateTime, formatDuration, formatNumber, formatSeconds,
+  severityLabel, toneForStatus, traceStatusLabel,
+} from "./format"
+import type {
+  AlertView, CapacityEvidence, Diagnosis, OwnerInventory, Overview, PipelineSignal, PipelineSnapshot, TraceFilters,
+  TraceSearchResult, TraceSummary,
+} from "./types"
+import { useResource, type ResourceState } from "./use-resource"
+
+type RouteKey = "overview" | "capacity" | "services" | "alerts" | "traces" | "pipeline"
+
+const routes: Array<{ key: RouteKey; label: string; description: string; icon: typeof Activity }> = [
+  { key: "overview", label: "运维总览", description: "结论、根因与影响", icon: LayoutDashboard },
+  { key: "capacity", label: "容量与余量", description: "当前、上限与 ETA", icon: Gauge },
+  { key: "services", label: "服务与 Owner", description: "收敛所有 Domainry 模块", icon: Boxes },
+  { key: "alerts", label: "告警与 Runbook", description: "统一触发与处置证据", icon: BellRing },
+  { key: "traces", label: "Trace 与日志", description: "Grafana Tempo 深入分析", icon: GitBranch },
+  { key: "pipeline", label: "采集链路", description: "Metrics、Trace、Logs", icon: Network },
+]
+
+const pageTitles: Record<RouteKey, { kicker: string; title: string; description: string }> = {
+  overview: { kicker: "Operations", title: "运维总览", description: "先看结论，再下钻容量、告警和 Trace 证据。" },
+  capacity: { kicker: "Capacity", title: "容量与余量", description: "统一展示 current / limit / headroom、利用率和耗尽或排空时间。" },
+  services: { kicker: "Owners", title: "服务与 Owner", description: "所有 Domainry 模块的观测统一收敛，但状态仍由 Owner 权威提供。" },
+  alerts: { kicker: "Incidents", title: "告警与 Runbook", description: "告警规则、通知和恢复证据由 Monitor 统一拥有。" },
+  traces: { kicker: "Tracing", title: "Trace 与日志", description: "Monitor 给出业务诊断入口，完整树、瀑布和 Span 详情复用 Grafana Tempo。" },
+  pipeline: { kicker: "Telemetry", title: "监控采集链路", description: "监控系统也必须可观测；缺测、过期和未配置不能伪装成健康。" },
+}
+
+function routeFromPath(pathname: string): RouteKey {
+  const segment = pathname.replace(/^\/+|\/+$/g, "").split("/").pop()
+  return routes.some((route) => route.key === segment) ? segment as RouteKey : "overview"
+}
+
+function navigate(route: RouteKey) {
+  window.history.pushState({}, "", route === "overview" ? "/monitor" : `/monitor/${route}`)
+  window.dispatchEvent(new PopStateEvent("popstate"))
+}
+
+function AppShell({ route, children, refreshing, onRefresh }: { route: RouteKey; children: ReactNode; refreshing: boolean; onRefresh: () => void }) {
+  const [mobileOpen, setMobileOpen] = useState(false)
+  const page = pageTitles[route]
+  useEffect(() => setMobileOpen(false), [route])
+  return (
+    <div className="app-shell">
+      <aside className={`rail ${mobileOpen ? "is-open" : ""}`} aria-label="Monitor 导航">
+        <div className="rail-brand">
+          <span className="brand-mark">M</span>
+          <div><strong>Domainry Monitor</strong><small>local / enterprise</small></div>
+          <button className="mobile-close icon-button" onClick={() => setMobileOpen(false)} aria-label="关闭导航"><X /></button>
+        </div>
+        <div className="environment-card">
+          <span className="status-dot" data-tone="normal" />
+          <div><strong>本地观测平面</strong><small>单实例 · 只读诊断</small></div>
+        </div>
+        <nav>
+          <span className="nav-label">OPERATIONS</span>
+          {routes.map((item) => {
+            const Icon = item.icon
+            return (
+              <button key={item.key} className={`nav-item ${route === item.key ? "is-active" : ""}`} onClick={() => navigate(item.key)}>
+                <Icon /><span><strong>{item.label}</strong><small>{item.description}</small></span>
+              </button>
+            )
+          })}
+        </nav>
+        <div className="rail-footer">
+          <span>Powered by</span>
+          <strong>Prometheus · Tempo · Loki</strong>
+          <small>Grafana 用于 Trace 与专家查询</small>
+        </div>
+      </aside>
+      {mobileOpen ? <button className="rail-scrim" onClick={() => setMobileOpen(false)} aria-label="关闭导航遮罩" /> : null}
+      <section className="workspace">
+        <header className="masthead">
+          <button className="mobile-menu icon-button" onClick={() => setMobileOpen(true)} aria-label="打开导航"><Menu /></button>
+          <div className="page-identity"><span>{page.kicker}</span><strong>{page.title}</strong></div>
+          <div className="masthead-actions">
+            <span className="readonly-badge">READ ONLY</span>
+            <a className="secondary-button expert-link" href="http://127.0.0.1:3000/explore" target="_blank" rel="noreferrer">Grafana 专家视图 <ExternalLink /></a>
+            <button className="primary-button" onClick={onRefresh} disabled={refreshing}><RefreshCw className={refreshing ? "is-spinning" : ""} />刷新证据</button>
+          </div>
+        </header>
+        <main className={`content route-${route}`}>
+          <div className="page-heading"><div><span>{page.kicker}</span><h1>{page.title}</h1><p>{page.description}</p></div></div>
+          {children}
+        </main>
+      </section>
+    </div>
+  )
+}
+
+function StateSurface<T>({ state, title, children, onRetry }: { state: ResourceState<T>; title: string; children: (value: T) => ReactNode; onRetry: () => void }) {
+  if (state.kind === "loading" && state.value === undefined) {
+    return <div className="state-surface is-loading" role="status"><span className="loading-ring" /><div><strong>正在读取{title}</strong><small>保留数据边界，不把缺测值填成 0。</small></div></div>
+  }
+  if (state.kind === "failed" && state.value === undefined) {
+    const code = state.error instanceof MonitorAPIError ? state.error.code : "monitor.request_failed"
+    return <div className="state-surface is-failed" role="alert"><ShieldAlert /><div><strong>{title}暂时不可用</strong><p>{state.error.message}</p><code>{code}</code></div><button className="secondary-button" onClick={onRetry}>重试</button></div>
+  }
+  const value = state.value
+  if (value === undefined) return null
+  return <>{state.kind === "failed" ? <InlineWarning error={state.error} onRetry={onRetry} /> : null}{children(value)}</>
+}
+
+function InlineWarning({ error, onRetry }: { error: Error; onRetry: () => void }) {
+  const code = error instanceof MonitorAPIError ? error.code : "monitor.refresh_failed"
+  return <div className="inline-warning" role="alert"><AlertTriangle /><span><strong>刷新失败，当前继续显示上一次证据。</strong><small>{code}</small></span><button onClick={onRetry}>重新读取</button></div>
+}
+
+function StatusPill({ tone, children }: { tone: string; children: ReactNode }) {
+  return <span className="status-pill" data-tone={tone}><span className="status-dot" />{children}</span>
+}
+
+function OverviewPage({ state, reload }: { state: ResourceState<Overview>; reload: () => void }) {
+  return <StateSurface state={state} title="运维总览" onRetry={reload}>{(value) => <OverviewContent value={value} />}</StateSurface>
+}
+
+function OverviewContent({ value }: { value: Overview }) {
+  const known = value.capacities.filter((item) => item.severity !== "unknown").length
+  const alertCount = value.active_alerts.filter((alert) => alert.state === "firing").length
+  const nearest = [...value.capacities].filter((item) => item.evidence.utilization_ratio !== undefined).sort((left, right) => (right.evidence.utilization_ratio ?? -1) - (left.evidence.utilization_ratio ?? -1))[0]
+  return <div className="overview-grid">
+    <section className="diagnosis-hero" data-tone={value.severity}>
+      <div className="diagnosis-icon">{value.severity === "normal" ? <CheckCircle2 /> : value.severity === "unknown" ? <CircleGauge /> : <AlertTriangle />}</div>
+      <div className="diagnosis-copy"><span className="section-kicker">当前判断 · {formatDateTime(value.generated_at)}</span><h2>{value.conclusion}</h2><p>{value.root_cause}</p><div className="impact-line"><strong>影响</strong><span>{value.impact}</span></div></div>
+      <dl className="diagnosis-stats">
+        <div><dt>活跃告警</dt><dd>{alertCount}</dd><small>{alertCount === 0 ? "未发现 firing 告警" : "需要确认处置路径"}</small></div>
+        <div><dt>可信容量边界</dt><dd>{known} / {value.capacities.length}</dd><small>只统计新鲜可用证据</small></div>
+        <div><dt>最近容量边界</dt><dd>{nearest?.evidence.resource_kind ?? "未知"}</dd><small>{nearest?.evidence.utilization_ratio === undefined ? "暂无可证明利用率" : `利用率 ${(nearest.evidence.utilization_ratio * 100).toFixed(1)}%`}</small></div>
+      </dl>
+    </section>
+    <section className="surface capacity-summary-section">
+      <SectionHeader kicker="Capacity" title="最需要关注的容量边界" action={<button className="text-button" onClick={() => navigate("capacity")}>查看全部 <ChevronRight /></button>} />
+      {value.capacities.length === 0 ? <EmptyState title="还没有容量观测" description="Owner 接入 typed capacity 后会在这里显示 current / limit / headroom。" /> : <div className="capacity-strip">{value.capacities.slice(0, 4).map((item) => <CompactCapacity key={`${item.evidence.owner}:${item.evidence.key}`} diagnosis={item} />)}</div>}
+    </section>
+    <section className="surface overview-alerts">
+      <SectionHeader kicker="Alerts" title="活跃告警" action={<button className="text-button" onClick={() => navigate("alerts")}>告警中心 <ChevronRight /></button>} />
+      {value.active_alerts.length === 0 ? <EmptyState compact title="没有活跃告警" description="Monitor 仍会持续检查采集链路与通知闭环。" /> : <AlertList alerts={value.active_alerts.slice(0, 5)} />}
+    </section>
+    <section className="surface overview-traces">
+      <SectionHeader kicker="Evidence" title="最近失败或慢 Trace" action={<button className="text-button" onClick={() => navigate("traces")}>Trace 入口 <ChevronRight /></button>} />
+      {value.failed_traces.length === 0 ? <EmptyState compact title="没有异常 Trace 样本" description="完整树与瀑布由 Grafana Tempo 提供。" /> : <TraceRows traces={value.failed_traces.slice(0, 5)} />}
+    </section>
+    <section className="surface overview-pipeline">
+      <SectionHeader kicker="Telemetry" title="采集链路完整度" action={<button className="text-button" onClick={() => navigate("pipeline")}>检查链路 <ChevronRight /></button>} />
+      <PipelineList signals={value.pipeline} />
+    </section>
+  </div>
+}
+
+function SectionHeader({ kicker, title, action }: { kicker: string; title: string; action?: ReactNode }) {
+  return <header className="section-header"><div><span>{kicker}</span><h2>{title}</h2></div>{action}</header>
+}
+
+function CompactCapacity({ diagnosis }: { diagnosis: Diagnosis }) {
+  const evidence = diagnosis.evidence
+  const ratio = evidence.utilization_ratio
+  return <article className="compact-capacity" data-tone={diagnosis.severity}>
+    <header><div><span>{evidence.owner || "unknown owner"}</span><strong>{evidence.service ? `${evidence.service} · ` : ""}{evidence.resource_kind || evidence.key}</strong></div><StatusPill tone={diagnosis.severity}>{capacityStatusLabel(diagnosis)}</StatusPill></header>
+    <div className="capacity-pair"><strong>{formatNumber(evidence.current)}</strong><span>/ {formatNumber(evidence.limit)}</span></div>
+    <div className="utilization-track" data-tone={diagnosis.severity}><span style={{ width: `${Math.min(Math.max((ratio ?? 0) * 100, 0), 100)}%` }} /></div>
+    <dl><div><dt>余量</dt><dd>{formatNumber(evidence.headroom)}</dd></div><div><dt>利用率</dt><dd>{ratio === undefined ? "未知" : `${(ratio * 100).toFixed(1)}%`}</dd></div><div><dt>触顶 / 排空</dt><dd>{formatSeconds(evidence.exhaustion_eta_seconds ?? evidence.drain_eta_seconds)}</dd></div></dl>
+  </article>
+}
+
+function CapacityPage({ state, reload }: { state: ResourceState<{ generated_at: string; diagnoses: Diagnosis[] }>; reload: () => void }) {
+  return <StateSurface state={state} title="容量证据" onRetry={reload}>{(value) => <div className="capacity-page">
+    <section className="capacity-intro surface"><div><span className="section-kicker">BOUNDARY CONTRACT</span><h2>所有容量必须回答“上限是多少、当前到了多少”</h2><p>未知、过期和未配置是三种不同状态；它们都不会被当作 0，也不会显示绿色。</p></div><div className="freshness-stamp"><TimerReset /><span><small>最近生成</small><strong>{formatDateTime(value.generated_at)}</strong></span></div></section>
+    {value.diagnoses.length === 0 ? <EmptyState title="还没有容量边界" description="Runtime 和各 Module 注册 typed Provider 后会按 Owner 收敛到这里。" /> : <div className="capacity-cards">{value.diagnoses.map((item) => <CapacityCard key={`${item.evidence.owner}:${item.evidence.key}`} diagnosis={item} />)}</div>}
+  </div>}</StateSurface>
+}
+
+function capacityIcon(kind: string) {
+  if (kind.includes("database") || kind.includes("pool")) return <DatabaseZap />
+  if (kind.includes("storage") || kind.includes("disk")) return <HardDrive />
+  if (kind.includes("queue")) return <GitBranch />
+  return <Gauge />
+}
+
+function CapacityCard({ diagnosis }: { diagnosis: Diagnosis }) {
+  const evidence = diagnosis.evidence
+  const ratio = evidence.utilization_ratio
+  return <article className="capacity-card" data-tone={diagnosis.severity}>
+    <header><span className="capacity-icon">{capacityIcon(evidence.resource_kind)}</span><div><span>{evidence.owner || "unknown owner"} · {evidence.service || "unknown service"}</span><h2>{evidence.resource_kind || evidence.key}</h2></div><StatusPill tone={diagnosis.severity}>{capacityStatusLabel(diagnosis)}</StatusPill></header>
+    <div className="capacity-main">
+      <div><small>当前 / 上限</small><strong>{formatNumber(evidence.current)} <span>/ {formatNumber(evidence.limit)}</span></strong><p>{diagnosis.conclusion}</p></div>
+      <div className="ratio-number"><small>利用率</small><strong>{ratio === undefined ? "未知" : `${(ratio * 100).toFixed(1)}%`}</strong></div>
+    </div>
+    <div className="utilization-track is-large" data-tone={diagnosis.severity}><span style={{ width: `${Math.min(Math.max((ratio ?? 0) * 100, 0), 100)}%` }} /></div>
+    <dl className="capacity-evidence"><div><dt>剩余余量</dt><dd>{formatNumber(evidence.headroom)}</dd></div><div><dt>积压</dt><dd>{formatNumber(evidence.backlog)}</dd></div><div><dt>最老等待</dt><dd>{formatSeconds(evidence.oldest_age_seconds)}</dd></div><div><dt>预计排空</dt><dd>{formatSeconds(evidence.drain_eta_seconds)}</dd></div><div><dt>预计耗尽</dt><dd>{formatSeconds(evidence.exhaustion_eta_seconds)}</dd></div><div><dt>观测时间</dt><dd>{formatDateTime(evidence.observed_at)}</dd></div></dl>
+    <footer><div><strong>根本原因</strong><p>{diagnosis.root_cause}</p></div><div><strong>可能影响</strong><p>{diagnosis.impact}</p></div><a href={`/${diagnosis.runbook.replace(/^\/+/, "")}`} target="_blank" rel="noreferrer">查看 Runbook <ArrowUpRight /></a></footer>
+  </article>
+}
+
+function ServicesPage({ state, reload }: { state: ResourceState<OwnerInventory>; reload: () => void }) {
+  return <StateSurface state={state} title="Owner 观测" onRetry={reload}>{(value) => <section className="surface owner-table"><SectionHeader kicker="OWNER REGISTRY" title="观测责任边界" /><div className="table-head"><span>Owner</span><span>容量边界</span><span>最严重状态</span><span>观测完整度</span><span>入口</span></div>{value.items.map((item) => {
+    const signalCount = item.capacity_count + item.queue_count
+    return <div className="table-row" key={`${item.key}:${item.owner}`}><span className="owner-cell"><span className="owner-avatar">{item.owner.slice(0, 2).toUpperCase()}</span><strong>{item.owner}</strong></span><span>{item.capacity_count}</span><span><StatusPill tone={item.severity}>{severityLabel[item.severity]}</StatusPill></span><span className="mono-data">{item.available_count} / {signalCount}</span><button className="text-button" onClick={() => navigate("capacity")}>查看容量 <ChevronRight /></button></div>
+  })}{value.items.length === 0 ? <EmptyState title="还没有 Owner Provider" description="Provider Registry 接入后，这里按 Owner 展示可用性和边界完整度。" /> : null}</section>}</StateSurface>
+}
+
+function AlertsPage({ state, reload }: { state: ResourceState<{ alerts: AlertView[] }>; reload: () => void }) {
+  return <StateSurface state={state} title="告警" onRetry={reload}>{(value) => <section className="surface alerts-page"><SectionHeader kicker="ALERTMANAGER" title={`${value.alerts.length} 条活跃或抑制告警`} />{value.alerts.length === 0 ? <EmptyState title="当前没有告警" description="这代表规则没有 firing；不代表缺测目标健康，请同时检查采集链路。" /> : <AlertList alerts={value.alerts} expanded />}</section>}</StateSurface>
+}
+
+function AlertList({ alerts, expanded = false }: { alerts: AlertView[]; expanded?: boolean }) {
+  return <div className="alert-list">{alerts.map((alert) => <article className="alert-row" key={alert.fingerprint || `${alert.name}:${alert.started_at}`} data-tone={alert.severity === "critical" ? "critical" : "warning"}>
+    <span className="alert-icon"><AlertTriangle /></span><div className="alert-copy"><div><StatusPill tone={alert.severity === "critical" ? "critical" : "warning"}>{alert.state === "suppressed" ? "已抑制" : alert.severity || "告警"}</StatusPill><strong>{alert.summary || alert.name}</strong></div><p>{expanded ? alert.description : `${alert.owner || "unknown owner"}${alert.service ? ` · ${alert.service}` : ""}`}</p>{expanded ? <small>{alert.owner || "unknown owner"} · {alert.service || "unknown service"} · 触发于 {formatDateTime(alert.started_at)}</small> : null}</div><div className="alert-actions">{alert.runbook_url ? <a href={alert.runbook_url.startsWith("http") ? alert.runbook_url : `/${alert.runbook_url.replace(/^\/+/, "")}`} target="_blank" rel="noreferrer">Runbook <ArrowUpRight /></a> : null}{alert.dashboard_url ? <a href={alert.dashboard_url}>诊断 <ChevronRight /></a> : null}</div>
+  </article>)}</div>
+}
+
+const initialFilters: TraceFilters = { window: "1h", service: "", status: "", min_duration_ms: "", limit: 50 }
+
+function TracesPage() {
+  const [draft, setDraft] = useState<TraceFilters>(initialFilters)
+  const [filters, setFilters] = useState<TraceFilters>(initialFilters)
+  const loader = useCallback((signal: AbortSignal) => searchTraces(filters, signal), [filters])
+  const { state, reload } = useResource(loader, [filters])
+  return <div className="trace-page">
+    <section className="trace-callout"><GitBranch /><div><strong>Trace 详情直接复用 Grafana Tempo</strong><p>Grafana 已经提供 Span 树、瀑布、属性、service graph、exemplar 和 trace-to-logs。Monitor 只保留受控证据入口，不重复造一套。</p></div><a className="secondary-button" href="http://127.0.0.1:3000/explore" target="_blank" rel="noreferrer">打开 Grafana Explore <ExternalLink /></a></section>
+    <form className="trace-filter surface" onSubmit={(event) => { event.preventDefault(); setFilters({ ...draft }) }}>
+      <label><span>时间范围</span><select value={draft.window} onChange={(event) => setDraft({ ...draft, window: event.target.value as TraceFilters["window"] })}><option value="15m">最近 15 分钟</option><option value="1h">最近 1 小时</option><option value="6h">最近 6 小时</option><option value="24h">最近 24 小时</option></select></label>
+      <label><span>服务</span><input value={draft.service} onChange={(event) => setDraft({ ...draft, service: event.target.value })} placeholder="domainry-runtime" /></label>
+      <label><span>状态</span><select value={draft.status} onChange={(event) => setDraft({ ...draft, status: event.target.value as TraceFilters["status"] })}><option value="">全部状态</option><option value="error">失败</option><option value="ok">成功</option><option value="unknown">未知</option></select></label>
+      <label><span>最小耗时</span><input inputMode="numeric" value={draft.min_duration_ms} onChange={(event) => setDraft({ ...draft, min_duration_ms: event.target.value })} placeholder="例如 500 ms" /></label>
+      <button className="primary-button" type="submit"><Search />查询证据</button>
+    </form>
+    <StateSurface state={state} title="Trace 摘要" onRetry={reload}>{(value) => <TraceResults value={value} onReload={reload} />}</StateSurface>
+  </div>
+}
+
+function TraceResults({ value, onReload }: { value: TraceSearchResult; onReload: () => void }) {
+  return <section className="surface trace-results"><SectionHeader kicker="TEMPO" title={`${value.traces.length} 条 Trace 摘要`} action={<span className="query-cost">扫描 {formatNumber(value.inspected_traces)} traces · {formatBytes(value.inspected_bytes)}</span>} />{value.traces.length === 0 ? <EmptyState title="当前范围没有匹配 Trace" description="扩大时间范围或减少筛选；Trace 搜索有界且不会把空结果解释为系统健康。" action={<button className="secondary-button" onClick={onReload}>重新查询</button>} /> : <TraceRows traces={value.traces} expanded />}</section>
+}
+
+function TraceRows({ traces, expanded = false }: { traces: TraceSummary[]; expanded?: boolean }) {
+  return <div className={`trace-rows ${expanded ? "is-expanded" : ""}`}>{traces.map((trace) => <TraceRow key={trace.trace_id} trace={trace} />)}</div>
+}
+
+function TraceRow({ trace }: { trace: TraceSummary }) {
+  const [opening, setOpening] = useState(false)
+  async function openTrace() {
+    setOpening(true)
+    try {
+      const link = trace.grafana_url ? { grafana_url: trace.grafana_url } : await readTraceLink(trace.trace_id)
+      window.open(link.grafana_url, "_blank", "noopener,noreferrer")
+    } finally {
+      setOpening(false)
+    }
+  }
+  return <button className="trace-row" onClick={() => void openTrace()} disabled={opening}>
+    <span><StatusPill tone={toneForStatus(trace.status)}>{traceStatusLabel[trace.status]}</StatusPill></span><span className="trace-operation"><strong>{trace.root_name || "unnamed operation"}</strong><small>{trace.root_service || "unknown service"}</small></span><code>{trace.trace_id.slice(0, 12)}</code><span className="mono-data">{formatDuration(trace.duration_ms)}</span><time>{formatDateTime(trace.started_at)}</time><ExternalLink />
+  </button>
+}
+
+function PipelinePage({ state, reload }: { state: ResourceState<PipelineSnapshot>; reload: () => void }) {
+  return <StateSurface state={state} title="采集链路" onRetry={reload}>{(value) => <section className="surface pipeline-page"><SectionHeader kicker="OBSERVABILITY OF OBSERVABILITY" title="监控链路状态" /><div className="pipeline-flow"><PipelineStage icon={<ServerCog />} label="Domainry targets" /><ChevronRight /><PipelineStage icon={<Activity />} label="Collector / Alloy" /><ChevronRight /><PipelineStage icon={<DatabaseZap />} label="Prometheus · Tempo · Loki" /><ChevronRight /><PipelineStage icon={<BellRing />} label="Monitor · Alertmanager" /></div><PipelineList signals={value.signals} expanded /></section>}</StateSurface>
+}
+
+function PipelineStage({ icon, label }: { icon: ReactNode; label: string }) {
+  return <div className="pipeline-stage"><span>{icon}</span><strong>{label}</strong></div>
+}
+
+function PipelineList({ signals, expanded = false }: { signals: PipelineSignal[]; expanded?: boolean }) {
+  if (signals.length === 0) return <EmptyState compact title="监控链路证据未知" description="后端尚未返回 signal backend 状态。" />
+  return <div className={`pipeline-list ${expanded ? "is-expanded" : ""}`}>{signals.map((signal) => <div className="pipeline-row" key={signal.key}><span className="pipeline-symbol" data-tone={toneForStatus(signal.availability)}>{signal.availability === "available" ? <CheckCircle2 /> : <AlertTriangle />}</span><div><strong>{signal.label}</strong><small>{signal.detail}</small></div><StatusPill tone={toneForStatus(signal.availability)}>{availabilityLabel[signal.availability]}</StatusPill><time>{formatDateTime(signal.observed_at)}</time></div>)}</div>
+}
+
+function EmptyState({ title, description, action, compact = false }: { title: string; description: string; action?: ReactNode; compact?: boolean }) {
+  return <div className={`empty-state ${compact ? "is-compact" : ""}`}><CircleGauge /><div><strong>{title}</strong><p>{description}</p></div>{action}</div>
+}
+
+function capacityStatusLabel(diagnosis: Diagnosis) {
+  if (diagnosis.code === "capacity.limit_unknown") return "上限未知"
+  if (diagnosis.evidence.availability !== "available") return availabilityLabel[diagnosis.evidence.availability]
+  return severityLabel[diagnosis.severity]
+}
+
+export default function App() {
+  const [route, setRoute] = useState<RouteKey>(() => routeFromPath(window.location.pathname))
+  useEffect(() => {
+    const update = () => setRoute(routeFromPath(window.location.pathname))
+    window.addEventListener("popstate", update)
+    return () => window.removeEventListener("popstate", update)
+  }, [])
+  const overviewLoader = useCallback((signal: AbortSignal) => readOverview(signal), [])
+  const capacityLoader = useCallback((signal: AbortSignal) => readCapacity(signal), [])
+  const alertsLoader = useCallback((signal: AbortSignal) => readAlerts(signal), [])
+  const servicesLoader = useCallback((signal: AbortSignal) => readServices(signal), [])
+  const pipelineLoader = useCallback((signal: AbortSignal) => readPipeline(signal), [])
+  const overview = useResource(overviewLoader, [])
+  const capacity = useResource(capacityLoader, [])
+  const alerts = useResource(alertsLoader, [])
+  const services = useResource(servicesLoader, [])
+  const pipeline = useResource(pipelineLoader, [])
+  const active = useMemo(() => {
+    if (route === "capacity") return capacity
+    if (route === "alerts") return alerts
+    if (route === "services") return services
+    if (route === "pipeline") return pipeline
+    return overview
+  }, [alerts, capacity, overview, pipeline, route, services])
+  return <AppShell route={route} refreshing={active.state.kind === "loading"} onRefresh={active.reload}>
+    {route === "overview" ? <OverviewPage {...overview} /> : null}
+    {route === "capacity" ? <CapacityPage {...capacity} /> : null}
+    {route === "services" ? <ServicesPage {...services} /> : null}
+    {route === "alerts" ? <AlertsPage {...alerts} /> : null}
+    {route === "traces" ? <TracesPage /> : null}
+    {route === "pipeline" ? <PipelinePage {...pipeline} /> : null}
+  </AppShell>
+}

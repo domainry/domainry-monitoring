@@ -9,7 +9,7 @@ import (
 	monitoringsdk "github.com/domainry/domainry-monitoring-sdk"
 )
 
-func TestMetricsSnapshotAcceptsOnlyExactPermissionWithAllDataScope(t *testing.T) {
+func TestSnapshotAcceptsOnlyExactPermissionWithAllDataScope(t *testing.T) {
 	now := time.Date(2026, time.September, 3, 0, 0, 0, 0, time.UTC)
 	tests := []struct {
 		name               string
@@ -18,29 +18,29 @@ func TestMetricsSnapshotAcceptsOnlyExactPermissionWithAllDataScope(t *testing.T)
 		scope              identitysdk.DataScope
 		want               bool
 	}{
-		{name: "exact all", functionPermission: monitoringsdk.ActionMonitoringMetricsRead, dataPermission: monitoringsdk.ActionMonitoringMetricsRead, scope: identitysdk.DataScopeAll, want: true},
-		{name: "function only", functionPermission: monitoringsdk.ActionMonitoringMetricsRead},
-		{name: "data only", dataPermission: monitoringsdk.ActionMonitoringMetricsRead, scope: identitysdk.DataScopeAll},
-		{name: "different function key", functionPermission: "monitoring.metrics.list", dataPermission: monitoringsdk.ActionMonitoringMetricsRead, scope: identitysdk.DataScopeAll},
-		{name: "different data key", functionPermission: monitoringsdk.ActionMonitoringMetricsRead, dataPermission: "monitoring.metrics.list", scope: identitysdk.DataScopeAll},
-		{name: "owner cannot filter aggregate", functionPermission: monitoringsdk.ActionMonitoringMetricsRead, dataPermission: monitoringsdk.ActionMonitoringMetricsRead, scope: identitysdk.DataScopeOwner},
-		{name: "org cannot filter aggregate", functionPermission: monitoringsdk.ActionMonitoringMetricsRead, dataPermission: monitoringsdk.ActionMonitoringMetricsRead, scope: identitysdk.DataScopeOrg},
-		{name: "org child cannot filter aggregate", functionPermission: monitoringsdk.ActionMonitoringMetricsRead, dataPermission: monitoringsdk.ActionMonitoringMetricsRead, scope: identitysdk.DataScopeOrgChild},
-		{name: "target org cannot filter aggregate", functionPermission: monitoringsdk.ActionMonitoringMetricsRead, dataPermission: monitoringsdk.ActionMonitoringMetricsRead, scope: identitysdk.DataScopeTargetOrg},
+		{name: "exact all", functionPermission: monitoringsdk.ActionMonitoringSnapshotRead, dataPermission: monitoringsdk.ActionMonitoringSnapshotRead, scope: identitysdk.DataScopeAll, want: true},
+		{name: "function only", functionPermission: monitoringsdk.ActionMonitoringSnapshotRead},
+		{name: "data only", dataPermission: monitoringsdk.ActionMonitoringSnapshotRead, scope: identitysdk.DataScopeAll},
+		{name: "different function key", functionPermission: "monitoring.snapshot.list", dataPermission: monitoringsdk.ActionMonitoringSnapshotRead, scope: identitysdk.DataScopeAll},
+		{name: "different data key", functionPermission: monitoringsdk.ActionMonitoringSnapshotRead, dataPermission: "monitoring.snapshot.list", scope: identitysdk.DataScopeAll},
+		{name: "owner cannot filter aggregate", functionPermission: monitoringsdk.ActionMonitoringSnapshotRead, dataPermission: monitoringsdk.ActionMonitoringSnapshotRead, scope: identitysdk.DataScopeOwner},
+		{name: "org cannot filter aggregate", functionPermission: monitoringsdk.ActionMonitoringSnapshotRead, dataPermission: monitoringsdk.ActionMonitoringSnapshotRead, scope: identitysdk.DataScopeOrg},
+		{name: "org child cannot filter aggregate", functionPermission: monitoringsdk.ActionMonitoringSnapshotRead, dataPermission: monitoringsdk.ActionMonitoringSnapshotRead, scope: identitysdk.DataScopeOrgChild},
+		{name: "target org cannot filter aggregate", functionPermission: monitoringsdk.ActionMonitoringSnapshotRead, dataPermission: monitoringsdk.ActionMonitoringSnapshotRead, scope: identitysdk.DataScopeTargetOrg},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			principal := metricsPrincipal(now, test.functionPermission, test.dataPermission, test.scope)
-			if got := hasUnrestrictedPermission(principal, monitoringsdk.ActionMonitoringMetricsRead, now); got != test.want {
+			if got := hasUnrestrictedPermission(principal, monitoringsdk.ActionMonitoringSnapshotRead, now); got != test.want {
 				t.Fatalf("hasUnrestrictedPermission()=%t want=%t", got, test.want)
 			}
 		})
 	}
 }
 
-func TestMetricsSnapshotFailsClosedForUnusablePolicyState(t *testing.T) {
+func TestSnapshotFailsClosedForUnusablePolicyState(t *testing.T) {
 	now := time.Date(2026, time.September, 3, 0, 0, 0, 0, time.UTC)
-	valid := metricsPrincipal(now, monitoringsdk.ActionMonitoringMetricsRead, monitoringsdk.ActionMonitoringMetricsRead, identitysdk.DataScopeAll)
+	valid := metricsPrincipal(now, monitoringsdk.ActionMonitoringSnapshotRead, monitoringsdk.ActionMonitoringSnapshotRead, identitysdk.DataScopeAll)
 	tests := []struct {
 		name   string
 		mutate func(*identitysdk.Principal)
@@ -50,7 +50,7 @@ func TestMetricsSnapshotFailsClosedForUnusablePolicyState(t *testing.T) {
 		{name: "subject mismatch", mutate: func(value *identitysdk.Principal) { value.AccessBundle.Subject.SubjectID = "other-user" }},
 		{name: "matching deny cannot be evaluated", mutate: func(value *identitysdk.Principal) {
 			value.AccessBundle.DataPolicies = append(value.AccessBundle.DataPolicies, identitysdk.DataPolicy{
-				Key: "deny-monitoring-owner", Resource: "monitoring.metrics", Action: "read", Effect: identitysdk.EffectDeny,
+				Key: "deny-monitoring-owner", Resource: "monitoring.snapshot", Action: "read", Effect: identitysdk.EffectDeny,
 				DataScopes: []identitysdk.DataScope{identitysdk.DataScopeOwner},
 				Predicate:  identitysdk.Predicate{Fact: "owner_id", Operator: identitysdk.OperatorEqual, Value: "$subject.id"},
 			})
@@ -58,7 +58,7 @@ func TestMetricsSnapshotFailsClosedForUnusablePolicyState(t *testing.T) {
 		{name: "matching guardrail cannot be evaluated", mutate: func(value *identitysdk.Principal) {
 			predicate := identitysdk.Predicate{Fact: "owner_id", Operator: identitysdk.OperatorEqual, Value: "$subject.id"}
 			value.AccessBundle.Guardrails = append(value.AccessBundle.Guardrails, identitysdk.Guardrail{
-				Key: "monitoring-owner-deny", Resource: "monitoring.metrics", Action: "read", Effect: identitysdk.EffectDeny, Predicate: &predicate,
+				Key: "monitoring-owner-deny", Resource: "monitoring.snapshot", Action: "read", Effect: identitysdk.EffectDeny, Predicate: &predicate,
 			})
 		}},
 	}
@@ -66,7 +66,7 @@ func TestMetricsSnapshotFailsClosedForUnusablePolicyState(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			principal := cloneMetricsPrincipal(valid)
 			test.mutate(&principal)
-			if hasUnrestrictedPermission(principal, monitoringsdk.ActionMonitoringMetricsRead, now) {
+			if hasUnrestrictedPermission(principal, monitoringsdk.ActionMonitoringSnapshotRead, now) {
 				t.Fatal("unusable policy state authorized")
 			}
 		})
