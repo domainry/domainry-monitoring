@@ -1,6 +1,7 @@
 package tempo
 
 import (
+	"strings"
 	"testing"
 
 	monitoringcontract "github.com/domainry/domainry-monitoring-sdk/contract"
@@ -127,6 +128,48 @@ func TestTraceDetailSelectorProjectsIntegrationRunWithoutProviderStateOrConnecti
 			for _, forbidden := range []string{"payload_json", "provider_state", "connection_key", "trace_context"} {
 				if _, projected := attributes[forbidden]; projected {
 					t.Fatalf("Integration private field %q projected into trace attributes: %v", forbidden, attributes)
+				}
+			}
+		})
+	}
+}
+
+func TestTraceDetailSelectorProjectsKnowledgePipelineWithoutDocumentOrPageContent(t *testing.T) {
+	for _, test := range []struct {
+		operation, executionID, reference string
+	}{
+		{operation: "knowledge.document.enqueue", executionID: "knowledgedocument-42", reference: "document:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+		{operation: "knowledge.document.process", executionID: "knowledgedocument-42", reference: "document:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+		{operation: "knowledge.page.projection.enqueue", executionID: "knowledgepage-42", reference: "page:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
+		{operation: "knowledge.page.projection.process", executionID: "knowledgepage-42", reference: "page:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
+	} {
+		t.Run(test.operation, func(t *testing.T) {
+			values := []keyValue{
+				{Key: "domainry.owner", Value: anyValue{StringValue: "knowledge"}},
+				{Key: "domainry.operation.key", Value: anyValue{StringValue: test.operation}},
+				{Key: "domainry.span.kind", Value: anyValue{StringValue: "knowledge"}},
+				{Key: "domainry.execution_id", Value: anyValue{StringValue: test.executionID}},
+				{Key: "domainry.content.reference", Value: anyValue{StringValue: test.reference}},
+				{Key: "title", Value: anyValue{StringValue: "page-secret"}},
+				{Key: "filename", Value: anyValue{StringValue: "document-secret"}},
+				{Key: "content", Value: anyValue{StringValue: "body-secret"}},
+				{Key: "provider_state", Value: anyValue{StringValue: "provider-secret"}},
+				{Key: "trace_context", Value: anyValue{StringValue: "trace-secret"}},
+			}
+			if strings.HasSuffix(test.operation, ".process") {
+				values = append(values, keyValue{Key: "domainry.attempt", Value: anyValue{IntValue: []byte("2")}})
+			}
+			attributes := allowedAttributes(values)
+			selector := traceDetailSelector(attributes)
+			if selector == nil || selector.Owner != "knowledge" || selector.OwnerExecutionID != test.executionID || selector.ContentReference != test.reference || selector.OperationKey != test.operation || selector.SpanKind != "knowledge" {
+				t.Fatalf("selector=%+v", selector)
+			}
+			if strings.HasSuffix(test.operation, ".process") && (selector.Attempt == nil || *selector.Attempt != 2) {
+				t.Fatalf("process selector=%+v", selector)
+			}
+			for _, forbidden := range []string{"title", "filename", "content", "provider_state", "trace_context"} {
+				if _, projected := attributes[forbidden]; projected {
+					t.Fatalf("Knowledge private field %q projected into trace attributes: %v", forbidden, attributes)
 				}
 			}
 		})
