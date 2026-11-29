@@ -88,6 +88,12 @@ manifest dependency-train drift, Verdent Passport availability, and bootstrap
 success. The release CLI is not represented as a server queue because Plane
 has no such worker or durable job state.
 
+`library-rules.yml`, the `Domainry Embedded Libraries` Grafana dashboard, and
+`docs/runbooks/embedded-libraries.md` cover process-owned Foundation,
+Connectors, and Tools execution telemetry. ORM execution stays on the same
+host-owned SQL metrics and trace boundary. These libraries never become
+standalone services or Prometheus targets.
+
 ## Source layout
 
 - `module`: thin embedded topology facade.

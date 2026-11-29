@@ -23,6 +23,7 @@ rule_files:
   - /etc/prometheus/lifecycle-rules.yml
   - /etc/prometheus/metadata-rules.yml
   - /etc/prometheus/plane-rules.yml
+  - /etc/prometheus/library-rules.yml
 
 alerting:
   alertmanagers:

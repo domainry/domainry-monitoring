@@ -1,0 +1,53 @@
+rule_files:
+  - library-rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'domainry_library_telemetry_dropped_series_total{instance="runtime:8083",job="domainry-targets",service_name="domainry-runtime",owner="runtime"}'
+        values: '0+1x15'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: DomainryLibraryTelemetrySeriesDropped
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryLibraryTelemetrySeriesDropped
+              component: embedded_library
+              instance: runtime:8083
+              job: domainry-targets
+              owner: runtime
+              service_name: domainry-runtime
+              severity: critical
+            exp_annotations:
+              summary: Embedded library telemetry exceeded its cardinality budget
+              description: The host dropped one or more bounded library metric series; connector or tool failures may now be missing from dashboards and alerts.
+              runbook_url: docs/runbooks/embedded-libraries.md#cardinality-budget
+              dashboard_url: /monitor/pipeline
+
+  - interval: 1m
+    input_series:
+      - series: 'domainry_library_operation_duration_seconds_count{instance="runtime:8083",job="domainry-targets",service_name="domainry-runtime",owner="runtime",library="connectors",operation="call",outcome="unavailable"}'
+        values: '0+2x20'
+      - series: 'domainry_library_operation_duration_seconds_count{instance="runtime:8083",job="domainry-targets",service_name="domainry-runtime",owner="runtime",library="connectors",operation="call",outcome="success"}'
+        values: '0+18x20'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: DomainryLibraryOperationFailureRatioHigh
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryLibraryOperationFailureRatioHigh
+              component: embedded_library
+              instance: runtime:8083
+              job: domainry-targets
+              library: connectors
+              operation: call
+              owner: runtime
+              service_name: domainry-runtime
+              severity: warning
+            exp_annotations:
+              summary: Embedded library operation failures exceed 5 percent
+              description: A code-owned connector or tool operation has at least 20 recent calls and a sustained operational failure ratio above 5 percent.
+              runbook_url: docs/runbooks/embedded-libraries.md#sustained-operation-failures
+              dashboard_url: /monitor/services

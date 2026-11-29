@@ -67,6 +67,7 @@ services:
       - ./prometheus/lifecycle-rules.yml:/etc/prometheus/lifecycle-rules.yml:ro
       - ./prometheus/metadata-rules.yml:/etc/prometheus/metadata-rules.yml:ro
       - ./prometheus/plane-rules.yml:/etc/prometheus/plane-rules.yml:ro
+      - ./prometheus/library-rules.yml:/etc/prometheus/library-rules.yml:ro
       - ./prometheus/targets:/etc/prometheus/targets:ro
       - prometheus-data:/prometheus
     extra_hosts:

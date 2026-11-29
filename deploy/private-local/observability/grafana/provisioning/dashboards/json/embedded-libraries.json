@@ -1,0 +1,18 @@
+{
+  "uid": "domainry-embedded-libraries",
+  "title": "Domainry Embedded Libraries",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "tags": ["domainry", "libraries", "connectors", "tools"],
+  "panels": [
+    {"title": "Operations in flight", "type": "timeseries", "targets": [{"expr": "sum by (service_name, instance, library, operation) (domainry_library_operation_in_flight)"}]},
+    {"title": "Operation throughput", "type": "timeseries", "targets": [{"expr": "sum by (service_name, library, operation, outcome) (rate(domainry_library_operation_duration_seconds_count[5m]))"}]},
+    {"title": "Operation p95", "type": "timeseries", "targets": [{"expr": "histogram_quantile(0.95, sum by (le, service_name, library, operation) (rate(domainry_library_operation_duration_seconds_bucket[5m])))"}]},
+    {"title": "Operational failure ratio", "type": "timeseries", "targets": [{"expr": "sum by (service_name, library, operation) (rate(domainry_library_operation_duration_seconds_count{outcome=~\"error|timeout|unavailable|uncertain|rate_limited\"}[5m])) / clamp_min(sum by (service_name, library, operation) (rate(domainry_library_operation_duration_seconds_count[5m])), 0.001)"}]},
+    {"title": "Failure outcomes", "type": "timeseries", "targets": [{"expr": "sum by (service_name, library, operation, outcome) (increase(domainry_library_operation_duration_seconds_count{outcome!=\"success\"}[15m]))"}]},
+    {"title": "Dropped library series", "type": "stat", "targets": [{"expr": "sum by (service_name, instance) (increase(domainry_library_telemetry_dropped_series_total[15m]))"}]},
+    {"title": "ORM SQL p95", "type": "timeseries", "targets": [{"expr": "histogram_quantile(0.95, sum by (le, service_name, role, operation) (rate(domainry_runtime_db_query_duration_seconds_bucket[5m])))"}]},
+    {"title": "ORM SQL failure outcomes", "type": "timeseries", "targets": [{"expr": "sum by (service_name, role, operation, outcome) (rate(domainry_runtime_db_query_duration_seconds_count{outcome!=\"success\"}[5m]))"}]}
+  ]
+}

@@ -1,0 +1,39 @@
+groups:
+  - name: domainry-embedded-library-telemetry
+    interval: 30s
+    rules:
+      - alert: DomainryLibraryTelemetrySeriesDropped
+        expr: increase(domainry_library_telemetry_dropped_series_total[15m]) > 0
+        for: 5m
+        labels: {severity: critical, component: embedded_library}
+        annotations:
+          summary: Embedded library telemetry exceeded its cardinality budget
+          description: The host dropped one or more bounded library metric series; connector or tool failures may now be missing from dashboards and alerts.
+          runbook_url: docs/runbooks/embedded-libraries.md#cardinality-budget
+          dashboard_url: /monitor/pipeline
+
+      - alert: DomainryLibraryOperationFailureRatioHigh
+        expr: |
+          (
+            sum by (instance, job, service_name, owner, library, operation) (
+              rate(domainry_library_operation_duration_seconds_count{outcome=~"error|timeout|unavailable|uncertain|rate_limited"}[5m])
+            )
+            /
+            clamp_min(
+              sum by (instance, job, service_name, owner, library, operation) (
+                rate(domainry_library_operation_duration_seconds_count[5m])
+              ),
+              0.001
+            )
+          ) > 0.05
+          and on(instance, job, service_name, owner, library, operation)
+          sum by (instance, job, service_name, owner, library, operation) (
+            increase(domainry_library_operation_duration_seconds_count[5m])
+          ) >= 20
+        for: 5m
+        labels: {severity: warning, component: embedded_library}
+        annotations:
+          summary: Embedded library operation failures exceed 5 percent
+          description: A code-owned connector or tool operation has at least 20 recent calls and a sustained operational failure ratio above 5 percent.
+          runbook_url: docs/runbooks/embedded-libraries.md#sustained-operation-failures
+          dashboard_url: /monitor/services

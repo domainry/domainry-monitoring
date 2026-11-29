@@ -498,6 +498,75 @@ func TestMonitorOwnsPlaneAlertsAndRunbook(t *testing.T) {
 	}
 }
 
+func TestMonitorOwnsEmbeddedLibraryEvidenceWithoutFakeTargets(t *testing.T) {
+	_, source, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("resolve architecture test source")
+	}
+	root := filepath.Clean(filepath.Join(filepath.Dir(source), "../.."))
+	rules, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/prometheus/library-rules.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ruleText := strings.ToLower(string(rules))
+	for _, required := range []string{
+		"domainrylibrarytelemetryseriesdropped", "domainrylibraryoperationfailureratiohigh",
+		"domainry_library_operation_duration_seconds_count", "domainry_library_telemetry_dropped_series_total",
+		"docs/runbooks/embedded-libraries.md#cardinality-budget", "docs/runbooks/embedded-libraries.md#sustained-operation-failures",
+	} {
+		if !strings.Contains(ruleText, required) {
+			t.Fatalf("Embedded library alert assets are missing %q", required)
+		}
+	}
+	for _, forbidden := range []string{"workspace_id", "user_id", "provider_key", "tool_key", "table_name", "query", "payload", "resource_id"} {
+		if strings.Contains(ruleText, forbidden) {
+			t.Fatalf("Embedded library rules contain unbounded dimension %q", forbidden)
+		}
+	}
+
+	dashboard, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/grafana/provisioning/dashboards/json/embedded-libraries.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dashboardDocument map[string]any
+	if err = json.Unmarshal(dashboard, &dashboardDocument); err != nil {
+		t.Fatal(err)
+	}
+	dashboardText := strings.ToLower(string(dashboard))
+	for _, required := range []string{"library_operation_in_flight", "library_operation_duration_seconds", "library_telemetry_dropped_series_total", "runtime_db_query_duration_seconds"} {
+		if !strings.Contains(dashboardText, required) {
+			t.Fatalf("Embedded library dashboard is missing %q", required)
+		}
+	}
+	for _, forbidden := range []string{"workspace_id", "user_id", "provider_key", "tool_key", "table_name", "query="} {
+		if strings.Contains(dashboardText, forbidden) {
+			t.Fatalf("Embedded library dashboard contains unbounded dimension %q", forbidden)
+		}
+	}
+
+	prometheus, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/prometheus/prometheus.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	compose, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/docker-compose.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(prometheus), "/etc/prometheus/library-rules.yml") || !strings.Contains(string(compose), "./prometheus/library-rules.yml:/etc/prometheus/library-rules.yml:ro") {
+		t.Fatal("Prometheus does not load the Monitor-owned embedded library rules")
+	}
+	targets, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/prometheus/targets/domainry.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	targetText := strings.ToLower(string(targets))
+	for _, fakeService := range []string{"domainry-foundation", "domainry-connectors", "domainry-tools", "domainry-orm"} {
+		if strings.Contains(targetText, fakeService) {
+			t.Fatalf("embedded library was registered as fake Prometheus target %q", fakeService)
+		}
+	}
+}
+
 func TestOTelTraceEgressIsFailClosedAndOwnerEvidenceIsInterlinked(t *testing.T) {
 	_, source, _, ok := runtime.Caller(0)
 	if !ok {
