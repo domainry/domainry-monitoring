@@ -104,3 +104,31 @@ func TestTraceDetailSelectorProjectsNotificationWorkWithoutRecipientOrContent(t 
 		})
 	}
 }
+
+func TestTraceDetailSelectorProjectsIntegrationRunWithoutProviderStateOrConnection(t *testing.T) {
+	for _, operation := range []string{"integration.provider.task", "integration.provider.commit", "integration.provider.stream"} {
+		t.Run(operation, func(t *testing.T) {
+			attributes := allowedAttributes([]keyValue{
+				{Key: "domainry.owner", Value: anyValue{StringValue: "integration"}},
+				{Key: "domainry.operation.key", Value: anyValue{StringValue: operation}},
+				{Key: "domainry.span.kind", Value: anyValue{StringValue: "integration"}},
+				{Key: "domainry.execution_id", Value: anyValue{StringValue: "integrationrun-42"}},
+				{Key: "domainry.content.reference", Value: anyValue{StringValue: "run:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
+				{Key: "domainry.attempt", Value: anyValue{IntValue: []byte("2")}},
+				{Key: "payload_json", Value: anyValue{StringValue: `{"access_token":"provider-secret"}`}},
+				{Key: "provider_state", Value: anyValue{StringValue: `{"cursor":"state-secret"}`}},
+				{Key: "connection_key", Value: anyValue{StringValue: "connection-secret"}},
+				{Key: "trace_context", Value: anyValue{StringValue: "trace-secret"}},
+			})
+			selector := traceDetailSelector(attributes)
+			if selector == nil || selector.Owner != "integration" || selector.OwnerExecutionID != "integrationrun-42" || selector.ContentReference != "run:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" || selector.OperationKey != operation || selector.SpanKind != "integration" || selector.Attempt == nil || *selector.Attempt != 2 {
+				t.Fatalf("selector=%+v", selector)
+			}
+			for _, forbidden := range []string{"payload_json", "provider_state", "connection_key", "trace_context"} {
+				if _, projected := attributes[forbidden]; projected {
+					t.Fatalf("Integration private field %q projected into trace attributes: %v", forbidden, attributes)
+				}
+			}
+		})
+	}
+}
