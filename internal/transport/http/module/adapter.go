@@ -1,16 +1,22 @@
 package module
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"time"
 
 	"github.com/domainry/domainry-foundation/httpresponse"
 	"github.com/domainry/domainry-foundation/modulehttp"
+	"github.com/domainry/domainry-foundation/requestcontext"
 	identitysdk "github.com/domainry/domainry-identity-sdk"
 	monitoringsdk "github.com/domainry/domainry-monitoring-sdk"
+	monitoringcontract "github.com/domainry/domainry-monitoring-sdk/contract"
 )
+
+const traceDetailRequestMaxBytes = 16 << 10
 
 type adapter struct {
 	binding monitoringsdk.Binding
@@ -53,7 +59,10 @@ func NewAdapter(binding monitoringsdk.Binding) (modulehttp.Adapter, error) {
 		return nil, err
 	}
 	s := &adapter{binding: binding, mux: http.NewServeMux(), routes: routes}
-	handlers := map[string]http.HandlerFunc{monitoringsdk.ActionMonitoringSnapshotRead: s.snapshot}
+	handlers := map[string]http.HandlerFunc{
+		monitoringsdk.ActionMonitoringSnapshotRead:    s.snapshot,
+		monitoringsdk.ActionMonitoringTraceDetailRead: s.traceDetail,
+	}
 	for _, route := range routes {
 		handler, found := handlers[route.Action.Key]
 		if !found {
@@ -66,6 +75,68 @@ func NewAdapter(binding monitoringsdk.Binding) (modulehttp.Adapter, error) {
 		return nil, errors.New("Monitoring HTTP handler and Action route inventories differ")
 	}
 	return s, nil
+}
+
+func (s *adapter) traceDetail(w http.ResponseWriter, r *http.Request) {
+	principal, ok := identitysdk.PrincipalFromContext(r.Context())
+	if !ok {
+		writeModuleError(w, r, http.StatusUnauthorized, "backend.monitoring.authentication_required")
+		return
+	}
+	if !hasUnrestrictedPermission(principal, monitoringsdk.ActionMonitoringTraceDetailRead, time.Now()) {
+		writeModuleError(w, r, http.StatusForbidden, "backend.monitoring.trace_detail_scope_denied")
+		return
+	}
+	request, err := decodeTraceDetailRequest(w, r)
+	if err != nil || request.Validate() != nil {
+		writeModuleError(w, r, http.StatusBadRequest, "backend.monitoring.trace_detail_invalid")
+		return
+	}
+	detail, err := s.binding.ResolveTraceDetail(r.Context(), request, monitoringcontract.TraceDetailPrincipal{
+		WorkspaceID: principal.WorkspaceID, SubjectID: principal.UserID, RoleKey: principal.RoleKey,
+		AuthorizationRevision: principal.AuthorizationRevision, RequestID: requestcontext.RequestIDOrNew(r.Context()),
+	})
+	if err != nil {
+		status, code := traceDetailFailure(err)
+		writeModuleError(w, r, status, code)
+		return
+	}
+	if err := detail.ValidateFor(request); err != nil {
+		writeModuleError(w, r, http.StatusServiceUnavailable, "backend.monitoring.trace_detail_unavailable")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	httpresponse.WriteJSON(w, http.StatusOK, detail)
+}
+
+func decodeTraceDetailRequest(w http.ResponseWriter, r *http.Request) (monitoringcontract.TraceDetailRequest, error) {
+	var request monitoringcontract.TraceDetailRequest
+	r.Body = http.MaxBytesReader(w, r.Body, traceDetailRequestMaxBytes)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&request); err != nil {
+		return request, err
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		return request, errors.New("Monitoring trace detail request has trailing JSON")
+	}
+	return request, nil
+}
+
+func traceDetailFailure(err error) (int, string) {
+	switch monitoringcontract.TraceDetailErrorCodeOf(err) {
+	case monitoringcontract.TraceDetailErrorInvalid:
+		return http.StatusBadRequest, "backend.monitoring.trace_detail_invalid"
+	case monitoringcontract.TraceDetailErrorDenied:
+		return http.StatusForbidden, "backend.monitoring.trace_detail_denied"
+	case monitoringcontract.TraceDetailErrorNotFound:
+		return http.StatusNotFound, "backend.monitoring.trace_detail_not_found"
+	case monitoringcontract.TraceDetailErrorAuditUnavailable:
+		return http.StatusServiceUnavailable, "backend.monitoring.trace_detail_audit_unavailable"
+	default:
+		return http.StatusServiceUnavailable, "backend.monitoring.trace_detail_unavailable"
+	}
 }
 
 func (s *adapter) snapshot(w http.ResponseWriter, r *http.Request) {

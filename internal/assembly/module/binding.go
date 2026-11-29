@@ -10,17 +10,25 @@ import (
 )
 
 type binding struct {
-	runtimeID string
-	host      modulehost.Host
-	adapters  []modulehttp.Adapter
+	runtimeID  string
+	host       modulehost.Host
+	detailHost modulehost.TraceDetailHost
+	adapters   []modulehttp.Adapter
 }
 
 func (*binding) Descriptor() monitoringsdk.Descriptor {
-	return monitoringsdk.Descriptor{ProtocolVersion: monitoringsdk.ProtocolVersionV2, Mode: monitoringsdk.DeploymentModeModule, Capabilities: []string{monitoringsdk.CapabilitySnapshot}}
+	return monitoringsdk.Descriptor{ProtocolVersion: monitoringsdk.ProtocolVersionV2, Mode: monitoringsdk.DeploymentModeModule, Capabilities: []string{monitoringsdk.CapabilitySnapshot, monitoringsdk.CapabilityTraceDetail}}
 }
 
 func (b *binding) Snapshot(ctx context.Context) (contract.ObservationEnvelope, error) {
 	return modulehost.CollectSnapshot(ctx, b.runtimeID, b.host)
+}
+
+func (b *binding) ResolveTraceDetail(ctx context.Context, request contract.TraceDetailRequest, principal contract.TraceDetailPrincipal) (contract.TraceDetail, error) {
+	if b == nil || b.detailHost == nil {
+		return contract.TraceDetail{}, contract.NewTraceDetailError(contract.TraceDetailErrorUnavailable, nil)
+	}
+	return b.detailHost.ResolveTraceDetail(ctx, request, principal)
 }
 
 func (*binding) Close(context.Context) error { return nil }

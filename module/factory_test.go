@@ -19,6 +19,10 @@ func (host hostStub) Identity() contract.Identity {
 
 func (host hostStub) Providers() []modulehost.Provider { return []modulehost.Provider{host.provider} }
 
+func (host hostStub) ResolveTraceDetail(context.Context, contract.TraceDetailRequest, contract.TraceDetailPrincipal) (contract.TraceDetail, error) {
+	return contract.TraceDetail{}, contract.NewTraceDetailError(contract.TraceDetailErrorNotFound, nil)
+}
+
 type providerStub struct {
 	descriptor contract.OwnerDescriptor
 	at         time.Time
@@ -62,10 +66,31 @@ func TestModuleCollectsTypedSnapshot(t *testing.T) {
 	if err := modulehttp.ValidateAdapter(provider.HTTPAdapters()[0]); err != nil {
 		t.Fatal(err)
 	}
+	if descriptor := binding.Descriptor(); len(descriptor.Capabilities) != 2 || descriptor.Capabilities[1] != monitoringsdk.CapabilityTraceDetail {
+		t.Fatalf("Monitoring capabilities=%v", descriptor.Capabilities)
+	}
 }
 
 func TestModuleRejectsMissingHost(t *testing.T) {
 	if _, err := NewFactory(Options{}).OpenModule(t.Context(), monitoringsdk.ApplicationRef{RuntimeID: "runtime"}, nil); err == nil {
 		t.Fatal("nil host accepted")
 	}
+}
+
+func TestModuleRejectsHostWithoutSensitiveDetailBoundary(t *testing.T) {
+	at := time.Now().UTC()
+	descriptor := contract.SealOwnerDescriptor(contract.OwnerDescriptor{Owner: "runtime", Module: "runtime", Service: "runtime", Topology: "module", FreshnessSeconds: 60})
+	plain := observationHost{provider: providerStub{descriptor: descriptor, at: at}}
+	if _, err := NewFactory(Options{}).OpenModule(t.Context(), monitoringsdk.ApplicationRef{RuntimeID: "runtime"}, plain); err == nil {
+		t.Fatal("host without trace detail boundary accepted")
+	}
+}
+
+type observationHost struct{ provider modulehost.Provider }
+
+func (host observationHost) Identity() contract.Identity {
+	return contract.Identity{ServiceName: "runtime"}
+}
+func (host observationHost) Providers() []modulehost.Provider {
+	return []modulehost.Provider{host.provider}
 }

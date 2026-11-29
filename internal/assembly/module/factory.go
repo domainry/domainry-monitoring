@@ -29,7 +29,11 @@ func (*Factory) OpenModule(_ context.Context, application monitoringsdk.Applicat
 	if host == nil {
 		return nil, fmt.Errorf("Monitoring host is required")
 	}
-	result := &binding{runtimeID: application.RuntimeID, host: host}
+	detailHost, ok := host.(modulehost.TraceDetailHost)
+	if !ok || detailHost == nil {
+		return nil, fmt.Errorf("Monitoring trace detail host is required")
+	}
+	result := &binding{runtimeID: application.RuntimeID, host: host, detailHost: detailHost}
 	adapter, err := monitoringhttp.NewAdapter(result)
 	if err != nil {
 		return nil, err
