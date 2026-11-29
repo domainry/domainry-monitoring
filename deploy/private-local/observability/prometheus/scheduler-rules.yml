@@ -1,0 +1,90 @@
+groups:
+  - name: domainry-scheduler-capacity
+    interval: 15s
+    rules:
+      - alert: DomainrySchedulerPendingCapacityWarning
+        expr: domainry_owner_capacity_utilization_ratio{owner="scheduler",key="pending_limit"} >= 0.80
+        for: 5m
+        labels: {severity: warning, owner: scheduler}
+        annotations:
+          summary: Scheduler pending backlog is above 80% of its admission limit
+          description: Leased and retrying runs are consuming most of the exact trigger-admission limit; compare arrival, completion, oldest age, and recovery work.
+          runbook_url: docs/runbooks/scheduler-capacity.md#pending-admission
+          dashboard_url: /monitor/capacity?owner=scheduler&key=pending_limit
+      - alert: DomainrySchedulerPendingCapacityCritical
+        expr: domainry_owner_capacity_utilization_ratio{owner="scheduler",key="pending_limit"} >= 0.95
+        for: 2m
+        labels: {severity: critical, owner: scheduler}
+        annotations:
+          summary: Scheduler pending backlog is nearly full
+          description: Leased and retrying runs have less than 5% admission headroom; new scheduled windows may be rejected by the durable backlog guard.
+          runbook_url: docs/runbooks/scheduler-capacity.md#pending-admission
+          dashboard_url: /monitor/capacity?owner=scheduler&key=pending_limit
+      - alert: DomainrySchedulerWorkerSlotsExhausted
+        expr: |
+          domainry_owner_capacity_current{owner="scheduler",key="worker_slots"}
+          >=
+          domainry_owner_capacity_limit{owner="scheduler",key="worker_slots"} > 0
+        for: 2m
+        labels: {severity: critical, owner: scheduler}
+        annotations:
+          summary: Scheduler local dispatch worker is fully occupied
+          description: The single synchronous dispatch slot has a live local lease; batch size is only a scan bound and must not be treated as concurrency.
+          runbook_url: docs/runbooks/scheduler-capacity.md#worker-capacity
+          dashboard_url: /monitor/capacity?owner=scheduler&key=worker_slots
+      - alert: DomainrySchedulerWorkerUnavailable
+        expr: domainry_owner_signal_availability{owner="scheduler",kind="capacity",key="worker_slots",availability="unknown"} == 1
+        for: 5m
+        labels: {severity: critical, owner: scheduler}
+        annotations:
+          summary: Scheduler worker capacity is unknown
+          description: The configured Scheduler worker is not running, so zero current usage must not be interpreted as available execution capacity.
+          runbook_url: docs/runbooks/scheduler-capacity.md#worker-capacity
+          dashboard_url: /monitor/capacity?owner=scheduler&key=worker_slots
+
+  - name: domainry-scheduler-run-health
+    interval: 15s
+    rules:
+      - alert: DomainrySchedulerRunQueueNotConverging
+        expr: domainry_owner_queue_state{owner="scheduler",key="run",state="not_converging"} == 1
+        for: 5m
+        labels: {severity: critical, owner: scheduler}
+        annotations:
+          summary: Scheduler recovery work is not converging
+          description: At least one dispatch lease expired or an unresolved dead letter remains; inspect the oldest recovery work and exact run trace before redrive.
+          runbook_url: docs/runbooks/scheduler-capacity.md#run-recovery-queue
+          dashboard_url: /monitor/queues?owner=scheduler&key=run
+      - alert: DomainrySchedulerRunQueueGrowing
+        expr: domainry_owner_queue_state{owner="scheduler",key="run",state="growing"} == 1
+        for: 10m
+        labels: {severity: warning, owner: scheduler}
+        annotations:
+          summary: Scheduler recovery work is growing
+          description: Five-minute run arrivals exceed terminal completions while retry work remains; verify executor latency and downstream capacity.
+          runbook_url: docs/runbooks/scheduler-capacity.md#run-recovery-queue
+          dashboard_url: /monitor/queues?owner=scheduler&key=run
+      - alert: DomainrySchedulerExecutorDegraded
+        expr: domainry_owner_dependency_state{owner="scheduler",key="executor",required="true",state="degraded"} == 1
+        for: 2m
+        labels: {severity: warning, owner: scheduler}
+        annotations:
+          summary: Scheduler downstream executor outcomes are degraded
+          description: More than 1% of recent dispatch calls failed or returned no durable receipt; use dependency latency/error ratio and linked traces to locate the owner.
+          runbook_url: docs/runbooks/scheduler-capacity.md#executor
+          dashboard_url: /monitor/services?owner=scheduler
+      - alert: DomainrySchedulerRunCompletionSLOBreached
+        expr: |
+          (
+            domainry_owner_slo_bad{owner="scheduler",key="run_completion"}
+            /
+            clamp_min(domainry_owner_slo_total{owner="scheduler",key="run_completion"}, 1)
+          ) > 0.01
+          and on(instance, job, owner, key)
+          domainry_owner_slo_total{owner="scheduler",key="run_completion"} >= 20
+        for: 5m
+        labels: {severity: warning, owner: scheduler}
+        annotations:
+          summary: Scheduler run completion is below its 99% objective
+          description: More than 1% of at least 20 recent durable terminal outcomes reached dead letter instead of success.
+          runbook_url: docs/runbooks/scheduler-capacity.md#run-completion-slo
+          dashboard_url: /monitor/services?owner=scheduler

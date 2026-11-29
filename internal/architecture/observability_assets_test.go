@@ -188,6 +188,44 @@ func TestMonitorOwnsKnowledgeAlertsAndRunbook(t *testing.T) {
 	}
 }
 
+func TestMonitorOwnsSchedulerAlertsAndRunbook(t *testing.T) {
+	_, source, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("resolve architecture test source")
+	}
+	root := filepath.Clean(filepath.Join(filepath.Dir(source), "../.."))
+	rules, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/prometheus/scheduler-rules.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(rules)
+	for _, required := range []string{
+		"DomainrySchedulerPendingCapacityCritical", "DomainrySchedulerWorkerSlotsExhausted", "DomainrySchedulerWorkerUnavailable",
+		"DomainrySchedulerRunQueueNotConverging", "DomainrySchedulerExecutorDegraded", "DomainrySchedulerRunCompletionSLOBreached",
+		"docs/runbooks/scheduler-capacity.md#pending-admission", "docs/runbooks/scheduler-capacity.md#run-recovery-queue",
+	} {
+		if !strings.Contains(text, required) {
+			t.Fatalf("Scheduler alert assets are missing %q", required)
+		}
+	}
+	for _, forbidden := range []string{"workspace_id", "user_id", "definition_key", "run_id", "lease_owner", "target_url"} {
+		if strings.Contains(strings.ToLower(text), forbidden) {
+			t.Fatalf("Scheduler alert rules contain high-cardinality label %q", forbidden)
+		}
+	}
+	prometheus, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/prometheus/prometheus.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	compose, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/docker-compose.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(prometheus), "/etc/prometheus/scheduler-rules.yml") || !strings.Contains(string(compose), "./prometheus/scheduler-rules.yml:/etc/prometheus/scheduler-rules.yml:ro") {
+		t.Fatal("Prometheus does not load the Monitor-owned Scheduler rules")
+	}
+}
+
 func TestOTelTraceEgressIsFailClosedAndOwnerEvidenceIsInterlinked(t *testing.T) {
 	_, source, _, ok := runtime.Caller(0)
 	if !ok {
