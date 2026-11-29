@@ -49,3 +49,25 @@ func TestTraceDetailSelectorProjectsDataExchangeJobWithoutProviderPayload(t *tes
 		t.Fatalf("provider payload projected into trace attributes: %v", attributes)
 	}
 }
+
+func TestTraceDetailSelectorProjectsReportSnapshotWithoutSummary(t *testing.T) {
+	attributes := allowedAttributes([]keyValue{
+		{Key: "domainry.owner", Value: anyValue{StringValue: "report"}},
+		{Key: "domainry.operation.key", Value: anyValue{StringValue: "report.snapshot.refresh"}},
+		{Key: "domainry.span.kind", Value: anyValue{StringValue: "report"}},
+		{Key: "domainry.execution_id", Value: anyValue{StringValue: "rptsnap-42"}},
+		{Key: "domainry.content.reference", Value: anyValue{StringValue: "snapshot:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
+		{Key: "summary", Value: anyValue{StringValue: `{"password":"must-not-project"}`}},
+		{Key: "idempotency_key", Value: anyValue{StringValue: "must-not-project"}},
+	})
+	selector := traceDetailSelector(attributes)
+	if selector == nil || selector.Owner != "report" || selector.OwnerExecutionID != "rptsnap-42" || selector.OperationKey != "report.snapshot.refresh" || selector.SpanKind != "report" || selector.Attempt != nil || selector.Step != nil {
+		t.Fatalf("selector=%+v", selector)
+	}
+	if _, projected := attributes["summary"]; projected {
+		t.Fatalf("Report summary projected into trace attributes: %v", attributes)
+	}
+	if _, projected := attributes["idempotency_key"]; projected {
+		t.Fatalf("Report idempotency key projected into trace attributes: %v", attributes)
+	}
+}
