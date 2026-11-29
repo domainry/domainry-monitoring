@@ -1,0 +1,118 @@
+rule_files:
+  - delivery-rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'domainry_owner_capacity_state{owner="delivery",key="feature_attachment_slots",state="exhausted",instance="runtime:8083",job="domainry-targets"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: DomainryDeliveryAttachmentScopeExhausted
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryDeliveryAttachmentScopeExhausted
+              instance: runtime:8083
+              job: domainry-targets
+              key: feature_attachment_slots
+              owner: delivery
+              severity: critical
+              state: exhausted
+            exp_annotations:
+              summary: A Delivery attachment scope reached its hard limit
+              description: New uploads to the hottest Feature or acceptance-review scope are rejected until an attachment is removed.
+              runbook_url: docs/runbooks/delivery-lifecycle.md#attachment-scope-capacity
+              dashboard_url: /monitor/capacity?owner=delivery
+
+  - interval: 1m
+    input_series:
+      - series: 'domainry_owner_queue_state{owner="delivery",key="feature_backlog",state="growing",instance="runtime:8083",job="domainry-targets"}'
+        values: '1x40'
+    alert_rule_test:
+      - eval_time: 31m
+        alertname: DomainryDeliveryFeatureBacklogGrowing
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryDeliveryFeatureBacklogGrowing
+              instance: runtime:8083
+              job: domainry-targets
+              key: feature_backlog
+              owner: delivery
+              severity: warning
+              state: growing
+            exp_annotations:
+              summary: Confirmed Delivery Feature backlog is growing
+              description: Confirmed Feature arrivals have exceeded delivery starts for a sustained period; this is a workflow backlog, not a failed worker.
+              runbook_url: docs/runbooks/delivery-lifecycle.md#feature-delivery-backlog
+              dashboard_url: /monitor/queues?owner=delivery&key=feature_backlog
+
+  - interval: 1m
+    input_series:
+      - series: 'domainry_owner_queue_state{owner="delivery",key="release_reconciliation",state="not_converging",instance="runtime:8083",job="domainry-targets"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: DomainryDeliveryReleaseReconciliationRequired
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryDeliveryReleaseReconciliationRequired
+              instance: runtime:8083
+              job: domainry-targets
+              key: release_reconciliation
+              owner: delivery
+              severity: critical
+              state: not_converging
+            exp_annotations:
+              summary: A Delivery deployment outcome requires reconciliation
+              description: At least one deployment attempt has an unknown durable outcome and cannot converge without authoritative platform evidence.
+              runbook_url: docs/runbooks/delivery-lifecycle.md#release-reconciliation
+              dashboard_url: /monitor/queues?owner=delivery&key=release_reconciliation
+
+  - interval: 1m
+    input_series:
+      - series: 'domainry_owner_dependency_state{owner="delivery",key="release_artifact_integrity",kind="release_manifest",required="true",state="degraded",instance="runtime:8083",job="domainry-targets"}'
+        values: '1x5'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: DomainryDeliveryReleaseArtifactIntegrityDrift
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryDeliveryReleaseArtifactIntegrityDrift
+              instance: runtime:8083
+              job: domainry-targets
+              key: release_artifact_integrity
+              kind: release_manifest
+              owner: delivery
+              required: "true"
+              severity: critical
+              state: degraded
+            exp_annotations:
+              summary: Delivery release artifact identity is incomplete
+              description: At least one persisted Release lacks a valid version, code revision, Product revision reference, model SHA-256, or environment reference.
+              runbook_url: docs/runbooks/delivery-lifecycle.md#release-artifact-integrity
+              dashboard_url: /monitor/services?owner=delivery
+
+  - interval: 1m
+    input_series:
+      - series: 'domainry_owner_slo_bad{owner="delivery",key="deployment_completion",instance="runtime:8083",job="domainry-targets"}'
+        values: '1x12'
+      - series: 'domainry_owner_slo_total{owner="delivery",key="deployment_completion",instance="runtime:8083",job="domainry-targets"}'
+        values: '10x12'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: DomainryDeliveryDeploymentCompletionSLOBreached
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryDeliveryDeploymentCompletionSLOBreached
+              instance: runtime:8083
+              job: domainry-targets
+              key: deployment_completion
+              owner: delivery
+              severity: warning
+            exp_annotations:
+              summary: Delivery deployment completion is below its 99% objective
+              description: More than 1% of at least five resolved deployment attempts in the five-minute source window failed or were cancelled.
+              runbook_url: docs/runbooks/delivery-lifecycle.md#deployment-completion-slo
+              dashboard_url: /monitor/services?owner=delivery

@@ -1,0 +1,69 @@
+groups:
+  - name: domainry-delivery-capacity
+    interval: 15s
+    rules:
+      - alert: DomainryDeliveryAttachmentScopeNearLimit
+        expr: domainry_owner_capacity_utilization_ratio{owner="delivery",key=~"feature_attachment_slots|acceptance_attachment_slots"} >= 0.90
+        for: 10m
+        labels: {severity: warning, owner: delivery}
+        annotations:
+          summary: A Delivery attachment scope is near its hard limit
+          description: The hottest Feature or acceptance-review attachment scope is at least 90% full; current and limit are exact scope-owned values.
+          runbook_url: docs/runbooks/delivery-lifecycle.md#attachment-scope-capacity
+          dashboard_url: /monitor/capacity?owner=delivery
+      - alert: DomainryDeliveryAttachmentScopeExhausted
+        expr: domainry_owner_capacity_state{owner="delivery",key=~"feature_attachment_slots|acceptance_attachment_slots",state="exhausted"} == 1
+        for: 2m
+        labels: {severity: critical, owner: delivery}
+        annotations:
+          summary: A Delivery attachment scope reached its hard limit
+          description: New uploads to the hottest Feature or acceptance-review scope are rejected until an attachment is removed.
+          runbook_url: docs/runbooks/delivery-lifecycle.md#attachment-scope-capacity
+          dashboard_url: /monitor/capacity?owner=delivery
+
+  - name: domainry-delivery-flow
+    interval: 15s
+    rules:
+      - alert: DomainryDeliveryFeatureBacklogGrowing
+        expr: domainry_owner_queue_state{owner="delivery",key="feature_backlog",state="growing"} == 1
+        for: 30m
+        labels: {severity: warning, owner: delivery}
+        annotations:
+          summary: Confirmed Delivery Feature backlog is growing
+          description: Confirmed Feature arrivals have exceeded delivery starts for a sustained period; this is a workflow backlog, not a failed worker.
+          runbook_url: docs/runbooks/delivery-lifecycle.md#feature-delivery-backlog
+          dashboard_url: /monitor/queues?owner=delivery&key=feature_backlog
+      - alert: DomainryDeliveryReleaseReconciliationRequired
+        expr: domainry_owner_queue_state{owner="delivery",key="release_reconciliation",state="not_converging"} == 1
+        for: 2m
+        labels: {severity: critical, owner: delivery}
+        annotations:
+          summary: A Delivery deployment outcome requires reconciliation
+          description: At least one deployment attempt has an unknown durable outcome and cannot converge without authoritative platform evidence.
+          runbook_url: docs/runbooks/delivery-lifecycle.md#release-reconciliation
+          dashboard_url: /monitor/queues?owner=delivery&key=release_reconciliation
+      - alert: DomainryDeliveryReleaseArtifactIntegrityDrift
+        expr: domainry_owner_dependency_state{owner="delivery",key="release_artifact_integrity",required="true",state="degraded"} == 1
+        for: 1m
+        labels: {severity: critical, owner: delivery}
+        annotations:
+          summary: Delivery release artifact identity is incomplete
+          description: At least one persisted Release lacks a valid version, code revision, Product revision reference, model SHA-256, or environment reference.
+          runbook_url: docs/runbooks/delivery-lifecycle.md#release-artifact-integrity
+          dashboard_url: /monitor/services?owner=delivery
+      - alert: DomainryDeliveryDeploymentCompletionSLOBreached
+        expr: |
+          (
+            domainry_owner_slo_bad{owner="delivery",key="deployment_completion"}
+            /
+            clamp_min(domainry_owner_slo_total{owner="delivery",key="deployment_completion"}, 1)
+          ) > 0.01
+          and on(instance, job, owner, key)
+          domainry_owner_slo_total{owner="delivery",key="deployment_completion"} >= 5
+        for: 5m
+        labels: {severity: warning, owner: delivery}
+        annotations:
+          summary: Delivery deployment completion is below its 99% objective
+          description: More than 1% of at least five resolved deployment attempts in the five-minute source window failed or were cancelled.
+          runbook_url: docs/runbooks/delivery-lifecycle.md#deployment-completion-slo
+          dashboard_url: /monitor/services?owner=delivery

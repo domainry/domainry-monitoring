@@ -567,6 +567,44 @@ func TestMonitorOwnsEmbeddedLibraryEvidenceWithoutFakeTargets(t *testing.T) {
 	}
 }
 
+func TestMonitorOwnsDeliveryAlertsAndRunbook(t *testing.T) {
+	_, source, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("resolve architecture test source")
+	}
+	root := filepath.Clean(filepath.Join(filepath.Dir(source), "../.."))
+	rules, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/prometheus/delivery-rules.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(rules)
+	for _, required := range []string{
+		"DomainryDeliveryAttachmentScopeNearLimit", "DomainryDeliveryAttachmentScopeExhausted", "DomainryDeliveryFeatureBacklogGrowing",
+		"DomainryDeliveryReleaseReconciliationRequired", "DomainryDeliveryReleaseArtifactIntegrityDrift", "DomainryDeliveryDeploymentCompletionSLOBreached",
+		"docs/runbooks/delivery-lifecycle.md#attachment-scope-capacity", "docs/runbooks/delivery-lifecycle.md#release-reconciliation",
+	} {
+		if !strings.Contains(text, required) {
+			t.Fatalf("Delivery alert assets are missing %q", required)
+		}
+	}
+	for _, forbidden := range []string{"workspace_id", "product_id", "feature_id", "release_id", "attempt_id", "environment_ref", "model_sha256"} {
+		if strings.Contains(strings.ToLower(text), forbidden) {
+			t.Fatalf("Delivery alert rules contain high-cardinality or sensitive label %q", forbidden)
+		}
+	}
+	prometheus, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/prometheus/prometheus.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	compose, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/docker-compose.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(prometheus), "/etc/prometheus/delivery-rules.yml") || !strings.Contains(string(compose), "./prometheus/delivery-rules.yml:/etc/prometheus/delivery-rules.yml:ro") {
+		t.Fatal("Prometheus does not load the Monitor-owned Delivery rules")
+	}
+}
+
 func TestOTelTraceEgressIsFailClosedAndOwnerEvidenceIsInterlinked(t *testing.T) {
 	_, source, _, ok := runtime.Caller(0)
 	if !ok {

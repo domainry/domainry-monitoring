@@ -94,6 +94,12 @@ Connectors, and Tools execution telemetry. ORM execution stays on the same
 host-owned SQL metrics and trace boundary. These libraries never become
 standalone services or Prometheus targets.
 
+`delivery-rules.yml` and `docs/runbooks/delivery-lifecycle.md` cover exact
+per-scope attachment limits, the manual confirmed-Feature backlog, unknown
+deployment reconciliation, immutable Release identity, and the deployment
+completion SLO. Delivery has no background Feature worker, so a static backlog
+is visible without being mislabeled as a failed execution pool.
+
 ## Source layout
 
 - `module`: thin embedded topology facade.
