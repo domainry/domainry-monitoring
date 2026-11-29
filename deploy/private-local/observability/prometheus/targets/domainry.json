@@ -6,5 +6,9 @@
   {
     "targets": ["domainry-runtime:8083"],
     "labels": {"service_name": "domainry-runtime", "owner": "runtime"}
+  },
+  {
+    "targets": ["host.docker.internal:8283"],
+    "labels": {"service_name": "domainry-plane", "owner": "plane"}
   }
 ]

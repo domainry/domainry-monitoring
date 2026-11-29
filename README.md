@@ -82,6 +82,12 @@ lag backed by a newer immutable version, exact current/version integrity drift,
 and failures at real source-snapshot or localized-text projection boundaries.
 Static definition age is not treated as lag.
 
+`plane-rules.yml` and `docs/runbooks/plane-delivery.md` cover the two enforced
+Plane admission pools, immutable Application Delivery integrity, build versus
+manifest dependency-train drift, Verdent Passport availability, and bootstrap
+success. The release CLI is not represented as a server queue because Plane
+has no such worker or durable job state.
+
 ## Source layout
 
 - `module`: thin embedded topology facade.

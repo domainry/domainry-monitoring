@@ -64,12 +64,18 @@ func TestPrometheusScrapesMonitorThroughItsInternalOpsListener(t *testing.T) {
 	if !strings.Contains(string(target), `"domainry-monitoring-server:8093"`) || strings.Contains(string(target), `"domainry-monitoring-server:8090"`) {
 		t.Fatalf("Monitor target must use only the internal ops listener: %s", target)
 	}
+	if !strings.Contains(string(target), `"host.docker.internal:8283"`) || !strings.Contains(string(target), `"service_name": "domainry-plane"`) {
+		t.Fatalf("Plane target must use the one fixed local listener: %s", target)
+	}
 	compose, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/docker-compose.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(compose), `MONITOR_OPS_ADDR: ":8093"`) {
 		t.Fatal("Monitor Compose does not configure the fixed internal ops listener")
+	}
+	if !strings.Contains(string(compose), `"host.docker.internal:host-gateway"`) {
+		t.Fatal("Prometheus cannot reach the fixed host Plane listener")
 	}
 }
 
@@ -450,6 +456,45 @@ func TestMonitorOwnsMetadataAlertsAndRunbook(t *testing.T) {
 	}
 	if !strings.Contains(string(prometheus), "/etc/prometheus/metadata-rules.yml") || !strings.Contains(string(compose), "./prometheus/metadata-rules.yml:/etc/prometheus/metadata-rules.yml:ro") {
 		t.Fatal("Prometheus does not load the Monitor-owned Metadata rules")
+	}
+}
+
+func TestMonitorOwnsPlaneAlertsAndRunbook(t *testing.T) {
+	_, source, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("resolve architecture test source")
+	}
+	root := filepath.Clean(filepath.Join(filepath.Dir(source), "../.."))
+	rules, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/prometheus/plane-rules.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(rules)
+	for _, required := range []string{
+		"DomainryPlaneHTTPCapacityExhausted", "DomainryPlaneBootstrapCapacityExhausted", "DomainryPlaneDeliveryArtifactLimitMissing",
+		"DomainryPlaneApplicationDeliveryUnavailable", "DomainryPlaneDependencyTrainDrift", "DomainryPlaneDependencyTrainUnknown",
+		"DomainryPlaneVerdentPassportUnavailable", "DomainryPlaneBootstrapSuccessSLOBreached",
+		"docs/runbooks/plane-delivery.md#http-and-bootstrap-capacity", "docs/runbooks/plane-delivery.md#dependency-train-integrity",
+	} {
+		if !strings.Contains(text, required) {
+			t.Fatalf("Plane alert assets are missing %q", required)
+		}
+	}
+	for _, forbidden := range []string{"workspace_id", "user_id", "project_id", "account_id", "access_token", "artifact_hash", "request_id"} {
+		if strings.Contains(strings.ToLower(text), forbidden) {
+			t.Fatalf("Plane alert rules contain high-cardinality or secret label %q", forbidden)
+		}
+	}
+	prometheus, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/prometheus/prometheus.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	compose, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/docker-compose.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(prometheus), "/etc/prometheus/plane-rules.yml") || !strings.Contains(string(compose), "./prometheus/plane-rules.yml:/etc/prometheus/plane-rules.yml:ro") {
+		t.Fatal("Prometheus does not load the Monitor-owned Plane rules")
 	}
 }
 

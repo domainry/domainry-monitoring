@@ -66,8 +66,11 @@ services:
       - ./prometheus/audit-rules.yml:/etc/prometheus/audit-rules.yml:ro
       - ./prometheus/lifecycle-rules.yml:/etc/prometheus/lifecycle-rules.yml:ro
       - ./prometheus/metadata-rules.yml:/etc/prometheus/metadata-rules.yml:ro
+      - ./prometheus/plane-rules.yml:/etc/prometheus/plane-rules.yml:ro
       - ./prometheus/targets:/etc/prometheus/targets:ro
       - prometheus-data:/prometheus
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "${OBSERVABILITY_BIND_IP:-127.0.0.1}:9090:9090"
     networks: [observability, domainry]

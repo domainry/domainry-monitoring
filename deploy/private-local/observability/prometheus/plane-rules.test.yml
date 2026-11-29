@@ -1,0 +1,187 @@
+rule_files:
+  - plane-rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'domainry_owner_capacity_current{owner="plane",key="http_concurrency",instance="plane:8283",job="domainry-targets"}'
+        values: '128x6'
+      - series: 'domainry_owner_capacity_limit{owner="plane",key="http_concurrency",instance="plane:8283",job="domainry-targets"}'
+        values: '128x6'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: DomainryPlaneHTTPCapacityExhausted
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryPlaneHTTPCapacityExhausted
+              instance: plane:8283
+              job: domainry-targets
+              key: http_concurrency
+              owner: plane
+              severity: critical
+            exp_annotations:
+              summary: Plane HTTP admission is exhausted
+              description: All configured Plane public-request slots are occupied; new public requests are being rejected with 503 until capacity returns.
+              runbook_url: docs/runbooks/plane-delivery.md#http-and-bootstrap-capacity
+              dashboard_url: /monitor/capacity?owner=plane&key=http_concurrency
+
+  - interval: 1m
+    input_series:
+      - series: 'domainry_owner_capacity_current{owner="plane",key="bootstrap_concurrency",instance="plane:8283",job="domainry-targets"}'
+        values: '4x6'
+      - series: 'domainry_owner_capacity_limit{owner="plane",key="bootstrap_concurrency",instance="plane:8283",job="domainry-targets"}'
+        values: '4x6'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: DomainryPlaneBootstrapCapacityExhausted
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryPlaneBootstrapCapacityExhausted
+              instance: plane:8283
+              job: domainry-targets
+              key: bootstrap_concurrency
+              owner: plane
+              severity: critical
+            exp_annotations:
+              summary: Plane bootstrap admission is exhausted
+              description: All shared foundation-build and project-initialization slots are occupied; new bootstrap work is being rejected with 503.
+              runbook_url: docs/runbooks/plane-delivery.md#http-and-bootstrap-capacity
+              dashboard_url: /monitor/capacity?owner=plane&key=bootstrap_concurrency
+
+  - interval: 1m
+    input_series:
+      - series: 'domainry_owner_capacity_current{owner="plane",key="delivery_artifacts",instance="plane:8283",job="domainry-targets"}'
+        values: '4096x15'
+    alert_rule_test:
+      - eval_time: 11m
+        alertname: DomainryPlaneDeliveryArtifactLimitMissing
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryPlaneDeliveryArtifactLimitMissing
+              instance: plane:8283
+              job: domainry-targets
+              key: delivery_artifacts
+              owner: plane
+              severity: warning
+            exp_annotations:
+              summary: Plane delivery artifact storage has no source-owned limit
+              description: Verified immutable artifact bytes are observable, but Plane has no configured artifact storage quota from which to calculate headroom.
+              runbook_url: docs/runbooks/plane-delivery.md#application-delivery-integrity
+              dashboard_url: /monitor/capacity?owner=plane&key=delivery_artifacts
+
+  - interval: 1m
+    input_series:
+      - series: 'domainry_owner_dependency_state{owner="plane",key="application_delivery",required="true",state="unavailable",instance="plane:8283",job="domainry-targets"}'
+        values: '1x6'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: DomainryPlaneApplicationDeliveryUnavailable
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryPlaneApplicationDeliveryUnavailable
+              instance: plane:8283
+              job: domainry-targets
+              key: application_delivery
+              owner: plane
+              required: true
+              severity: critical
+              state: unavailable
+            exp_annotations:
+              summary: Plane Application Delivery is unavailable
+              description: The published manifest or one of the three immutable artifacts is missing, invalid, size-changed, or checksum-changed.
+              runbook_url: docs/runbooks/plane-delivery.md#application-delivery-integrity
+              dashboard_url: /monitor/services?owner=plane
+
+  - interval: 1m
+    input_series:
+      - series: 'domainry_owner_dependency_state{owner="plane",key="dependency_train",required="true",state="degraded",instance="plane:8283",job="domainry-targets"}'
+        values: '1x6'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: DomainryPlaneDependencyTrainDrift
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryPlaneDependencyTrainDrift
+              instance: plane:8283
+              job: domainry-targets
+              key: dependency_train
+              owner: plane
+              required: true
+              severity: critical
+              state: degraded
+            exp_annotations:
+              summary: Plane binary and published dependency train have drifted
+              description: At least one build-linked Domainry module version differs from the version published in the Application Delivery manifest.
+              runbook_url: docs/runbooks/plane-delivery.md#dependency-train-integrity
+              dashboard_url: /monitor/services?owner=plane
+
+  - interval: 1m
+    input_series:
+      - series: 'domainry_owner_dependency_state{owner="plane",key="dependency_train",required="true",state="unknown",instance="plane:8283",job="domainry-targets"}'
+        values: '1x15'
+    alert_rule_test:
+      - eval_time: 11m
+        alertname: DomainryPlaneDependencyTrainUnknown
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryPlaneDependencyTrainUnknown
+              instance: plane:8283
+              job: domainry-targets
+              key: dependency_train
+              owner: plane
+              required: true
+              severity: warning
+              state: unknown
+            exp_annotations:
+              summary: Plane dependency train cannot be verified
+              description: The published manifest is unavailable or the binary exposes no comparable released Domainry module versions; unknown must not be treated as aligned.
+              runbook_url: docs/runbooks/plane-delivery.md#dependency-train-integrity
+              dashboard_url: /monitor/services?owner=plane
+
+  - interval: 1m
+    input_series:
+      - series: 'domainry_owner_dependency_state{owner="plane",key="verdent_passport",required="true",state="unavailable",instance="plane:8283",job="domainry-targets"}'
+        values: '1x6'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: DomainryPlaneVerdentPassportUnavailable
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryPlaneVerdentPassportUnavailable
+              instance: plane:8283
+              job: domainry-targets
+              key: verdent_passport
+              owner: plane
+              required: true
+              severity: critical
+              state: unavailable
+            exp_annotations:
+              summary: Plane cannot reliably validate Verdent access tokens
+              description: Verdent Passport is misconfigured or recent real validation calls show dependency failures; invalid user credentials are excluded from this signal.
+              runbook_url: docs/runbooks/plane-delivery.md#verdent-passport
+              dashboard_url: /monitor/services?owner=plane
+
+  - interval: 1m
+    input_series:
+      - series: 'domainry_owner_slo_bad{owner="plane",key="bootstrap_success",instance="plane:8283",job="domainry-targets"}'
+        values: '1x6'
+      - series: 'domainry_owner_slo_total{owner="plane",key="bootstrap_success",instance="plane:8283",job="domainry-targets"}'
+        values: '1x6'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: DomainryPlaneBootstrapSuccessSLOBreached
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryPlaneBootstrapSuccessSLOBreached
+              instance: plane:8283
+              job: domainry-targets
+              key: bootstrap_success
+              owner: plane
+              severity: critical
+            exp_annotations:
+              summary: Plane bootstrap success is below its 99% objective
+              description: At least one accepted foundation build or project initialization failed server-side in the five-minute window; invalid client input is excluded.
+              runbook_url: docs/runbooks/plane-delivery.md#bootstrap-success-slo
+              dashboard_url: /monitor/services?owner=plane

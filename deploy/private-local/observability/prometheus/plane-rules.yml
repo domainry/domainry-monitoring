@@ -1,0 +1,96 @@
+groups:
+  - name: domainry-plane-capacity
+    interval: 15s
+    rules:
+      - alert: DomainryPlaneHTTPCapacityExhausted
+        expr: |
+          domainry_owner_capacity_current{owner="plane",key="http_concurrency"}
+          >=
+          domainry_owner_capacity_limit{owner="plane",key="http_concurrency"} > 0
+        for: 2m
+        labels: {severity: critical, owner: plane}
+        annotations:
+          summary: Plane HTTP admission is exhausted
+          description: All configured Plane public-request slots are occupied; new public requests are being rejected with 503 until capacity returns.
+          runbook_url: docs/runbooks/plane-delivery.md#http-and-bootstrap-capacity
+          dashboard_url: /monitor/capacity?owner=plane&key=http_concurrency
+      - alert: DomainryPlaneBootstrapCapacityExhausted
+        expr: |
+          domainry_owner_capacity_current{owner="plane",key="bootstrap_concurrency"}
+          >=
+          domainry_owner_capacity_limit{owner="plane",key="bootstrap_concurrency"} > 0
+        for: 2m
+        labels: {severity: critical, owner: plane}
+        annotations:
+          summary: Plane bootstrap admission is exhausted
+          description: All shared foundation-build and project-initialization slots are occupied; new bootstrap work is being rejected with 503.
+          runbook_url: docs/runbooks/plane-delivery.md#http-and-bootstrap-capacity
+          dashboard_url: /monitor/capacity?owner=plane&key=bootstrap_concurrency
+      - alert: DomainryPlaneDeliveryArtifactLimitMissing
+        expr: |
+          domainry_owner_capacity_current{owner="plane",key="delivery_artifacts"}
+          unless on(instance, job, owner, key)
+          domainry_owner_capacity_limit{owner="plane",key="delivery_artifacts"}
+        for: 10m
+        labels: {severity: warning, owner: plane}
+        annotations:
+          summary: Plane delivery artifact storage has no source-owned limit
+          description: Verified immutable artifact bytes are observable, but Plane has no configured artifact storage quota from which to calculate headroom.
+          runbook_url: docs/runbooks/plane-delivery.md#application-delivery-integrity
+          dashboard_url: /monitor/capacity?owner=plane&key=delivery_artifacts
+
+  - name: domainry-plane-delivery-health
+    interval: 15s
+    rules:
+      - alert: DomainryPlaneApplicationDeliveryUnavailable
+        expr: domainry_owner_dependency_state{owner="plane",key="application_delivery",required="true",state="unavailable"} == 1
+        for: 2m
+        labels: {severity: critical, owner: plane}
+        annotations:
+          summary: Plane Application Delivery is unavailable
+          description: The published manifest or one of the three immutable artifacts is missing, invalid, size-changed, or checksum-changed.
+          runbook_url: docs/runbooks/plane-delivery.md#application-delivery-integrity
+          dashboard_url: /monitor/services?owner=plane
+      - alert: DomainryPlaneDependencyTrainDrift
+        expr: domainry_owner_dependency_state{owner="plane",key="dependency_train",required="true",state="degraded"} == 1
+        for: 2m
+        labels: {severity: critical, owner: plane}
+        annotations:
+          summary: Plane binary and published dependency train have drifted
+          description: At least one build-linked Domainry module version differs from the version published in the Application Delivery manifest.
+          runbook_url: docs/runbooks/plane-delivery.md#dependency-train-integrity
+          dashboard_url: /monitor/services?owner=plane
+      - alert: DomainryPlaneDependencyTrainUnknown
+        expr: domainry_owner_dependency_state{owner="plane",key="dependency_train",required="true",state="unknown"} == 1
+        for: 10m
+        labels: {severity: warning, owner: plane}
+        annotations:
+          summary: Plane dependency train cannot be verified
+          description: The published manifest is unavailable or the binary exposes no comparable released Domainry module versions; unknown must not be treated as aligned.
+          runbook_url: docs/runbooks/plane-delivery.md#dependency-train-integrity
+          dashboard_url: /monitor/services?owner=plane
+      - alert: DomainryPlaneVerdentPassportUnavailable
+        expr: domainry_owner_dependency_state{owner="plane",key="verdent_passport",required="true",state=~"degraded|unavailable|not_configured"} == 1
+        for: 2m
+        labels: {severity: critical, owner: plane}
+        annotations:
+          summary: Plane cannot reliably validate Verdent access tokens
+          description: Verdent Passport is misconfigured or recent real validation calls show dependency failures; invalid user credentials are excluded from this signal.
+          runbook_url: docs/runbooks/plane-delivery.md#verdent-passport
+          dashboard_url: /monitor/services?owner=plane
+      - alert: DomainryPlaneBootstrapSuccessSLOBreached
+        expr: |
+          (
+            domainry_owner_slo_bad{owner="plane",key="bootstrap_success"}
+            /
+            clamp_min(domainry_owner_slo_total{owner="plane",key="bootstrap_success"}, 1)
+          ) > 0.01
+          and on(instance, job, owner, key)
+          domainry_owner_slo_total{owner="plane",key="bootstrap_success"} >= 1
+        for: 2m
+        labels: {severity: critical, owner: plane}
+        annotations:
+          summary: Plane bootstrap success is below its 99% objective
+          description: At least one accepted foundation build or project initialization failed server-side in the five-minute window; invalid client input is excluded.
+          runbook_url: docs/runbooks/plane-delivery.md#bootstrap-success-slo
+          dashboard_url: /monitor/services?owner=plane
