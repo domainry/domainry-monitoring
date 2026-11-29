@@ -100,6 +100,12 @@ deployment reconciliation, immutable Release identity, and the deployment
 completion SLO. Delivery has no background Feature worker, so a static backlog
 is visible without being mislabeled as a failed execution pool.
 
+`im-rules.yml` and `docs/runbooks/im-delivery.md` cover exact database-pool
+capacity plus the synchronous message commit dependency and SLO. Current SSE
+connections remain visible without a fabricated ceiling. IM has no server-side
+send queue or external delivery Provider, while login/session and attachment
+storage remain owned by Identity and Knowledge respectively.
+
 ## Source layout
 
 - `module`: thin embedded topology facade.

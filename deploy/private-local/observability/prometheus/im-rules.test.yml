@@ -1,0 +1,95 @@
+rule_files:
+  - im-rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'domainry_owner_capacity_utilization_ratio{owner="im",key="database_pool",instance="im:8092",job="domainry-targets"}'
+        values: '0.8x15'
+    alert_rule_test:
+      - eval_time: 11m
+        alertname: DomainryIMDatabasePoolPressure
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryIMDatabasePoolPressure
+              instance: im:8092
+              job: domainry-targets
+              key: database_pool
+              owner: im
+              severity: warning
+            exp_annotations:
+              summary: IM database connection pool is above 70%
+              description: The synchronous message path is using at least 70% of its exact configured database connection limit.
+              runbook_url: docs/runbooks/im-delivery.md#database-pool-capacity
+              dashboard_url: /monitor/capacity?owner=im&key=database_pool
+
+  - interval: 1m
+    input_series:
+      - series: 'domainry_owner_capacity_state{owner="im",key="database_pool",state="exhausted",instance="im:8092",job="domainry-targets"}'
+        values: '1x5'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: DomainryIMDatabasePoolExhausted
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryIMDatabasePoolExhausted
+              instance: im:8092
+              job: domainry-targets
+              key: database_pool
+              owner: im
+              severity: critical
+              state: exhausted
+            exp_annotations:
+              summary: IM database connection pool is exhausted
+              description: Current in-use connections reached the configured maximum and new synchronous message transactions can wait or fail.
+              runbook_url: docs/runbooks/im-delivery.md#database-pool-capacity
+              dashboard_url: /monitor/capacity?owner=im&key=database_pool
+
+  - interval: 1m
+    input_series:
+      - series: 'domainry_owner_dependency_state{owner="im",key="message_persistence",kind="message_store",required="true",state="degraded",instance="im:8092",job="domainry-targets"}'
+        values: '1x5'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: DomainryIMMessagePersistenceDegraded
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryIMMessagePersistenceDegraded
+              instance: im:8092
+              job: domainry-targets
+              key: message_persistence
+              kind: message_store
+              owner: im
+              required: "true"
+              severity: warning
+              state: degraded
+            exp_annotations:
+              summary: IM synchronous message persistence is degraded
+              description: More than 1% of eligible message send attempts in the five-minute source window failed in the server-side persistence path.
+              runbook_url: docs/runbooks/im-delivery.md#synchronous-message-persistence
+              dashboard_url: /monitor/services?owner=im
+
+  - interval: 1m
+    input_series:
+      - series: 'domainry_owner_slo_bad{owner="im",key="message_delivery",instance="im:8092",job="domainry-targets"}'
+        values: '2x10'
+      - series: 'domainry_owner_slo_total{owner="im",key="message_delivery",instance="im:8092",job="domainry-targets"}'
+        values: '20x10'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: DomainryIMMessageDeliverySLOBreached
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryIMMessageDeliverySLOBreached
+              instance: im:8092
+              job: domainry-targets
+              key: message_delivery
+              owner: im
+              severity: warning
+            exp_annotations:
+              summary: IM message delivery is below its 99% objective
+              description: More than 1% of at least 20 eligible synchronous message commits in the five-minute source window failed server-side.
+              runbook_url: docs/runbooks/im-delivery.md#message-delivery-slo
+              dashboard_url: /monitor/services?owner=im

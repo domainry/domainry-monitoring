@@ -1,0 +1,51 @@
+groups:
+  - name: domainry-im-capacity
+    interval: 15s
+    rules:
+      - alert: DomainryIMDatabasePoolPressure
+        expr: domainry_owner_capacity_utilization_ratio{owner="im",key="database_pool"} >= 0.70
+        for: 10m
+        labels: {severity: warning, owner: im}
+        annotations:
+          summary: IM database connection pool is above 70%
+          description: The synchronous message path is using at least 70% of its exact configured database connection limit.
+          runbook_url: docs/runbooks/im-delivery.md#database-pool-capacity
+          dashboard_url: /monitor/capacity?owner=im&key=database_pool
+      - alert: DomainryIMDatabasePoolExhausted
+        expr: domainry_owner_capacity_state{owner="im",key="database_pool",state="exhausted"} == 1
+        for: 2m
+        labels: {severity: critical, owner: im}
+        annotations:
+          summary: IM database connection pool is exhausted
+          description: Current in-use connections reached the configured maximum and new synchronous message transactions can wait or fail.
+          runbook_url: docs/runbooks/im-delivery.md#database-pool-capacity
+          dashboard_url: /monitor/capacity?owner=im&key=database_pool
+
+  - name: domainry-im-delivery
+    interval: 15s
+    rules:
+      - alert: DomainryIMMessagePersistenceDegraded
+        expr: domainry_owner_dependency_state{owner="im",key="message_persistence",required="true",state="degraded"} == 1
+        for: 2m
+        labels: {severity: warning, owner: im}
+        annotations:
+          summary: IM synchronous message persistence is degraded
+          description: More than 1% of eligible message send attempts in the five-minute source window failed in the server-side persistence path.
+          runbook_url: docs/runbooks/im-delivery.md#synchronous-message-persistence
+          dashboard_url: /monitor/services?owner=im
+      - alert: DomainryIMMessageDeliverySLOBreached
+        expr: |
+          (
+            domainry_owner_slo_bad{owner="im",key="message_delivery"}
+            /
+            clamp_min(domainry_owner_slo_total{owner="im",key="message_delivery"}, 1)
+          ) > 0.01
+          and on(instance, job, owner, key)
+          domainry_owner_slo_total{owner="im",key="message_delivery"} >= 20
+        for: 5m
+        labels: {severity: warning, owner: im}
+        annotations:
+          summary: IM message delivery is below its 99% objective
+          description: More than 1% of at least 20 eligible synchronous message commits in the five-minute source window failed server-side.
+          runbook_url: docs/runbooks/im-delivery.md#message-delivery-slo
+          dashboard_url: /monitor/services?owner=im

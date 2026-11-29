@@ -69,6 +69,7 @@ services:
       - ./prometheus/plane-rules.yml:/etc/prometheus/plane-rules.yml:ro
       - ./prometheus/library-rules.yml:/etc/prometheus/library-rules.yml:ro
       - ./prometheus/delivery-rules.yml:/etc/prometheus/delivery-rules.yml:ro
+      - ./prometheus/im-rules.yml:/etc/prometheus/im-rules.yml:ro
       - ./prometheus/targets:/etc/prometheus/targets:ro
       - prometheus-data:/prometheus
     extra_hosts:

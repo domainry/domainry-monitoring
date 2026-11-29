@@ -10,5 +10,9 @@
   {
     "targets": ["host.docker.internal:8283"],
     "labels": {"service_name": "domainry-plane", "owner": "plane"}
+  },
+  {
+    "targets": ["host.docker.internal:8092"],
+    "labels": {"service_name": "domainry-im", "owner": "im"}
   }
 ]

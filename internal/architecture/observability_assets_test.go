@@ -67,6 +67,9 @@ func TestPrometheusScrapesMonitorThroughItsInternalOpsListener(t *testing.T) {
 	if !strings.Contains(string(target), `"host.docker.internal:8283"`) || !strings.Contains(string(target), `"service_name": "domainry-plane"`) {
 		t.Fatalf("Plane target must use the one fixed local listener: %s", target)
 	}
+	if !strings.Contains(string(target), `"host.docker.internal:8092"`) || !strings.Contains(string(target), `"service_name": "domainry-im"`) {
+		t.Fatalf("IM target must use the one fixed standalone listener: %s", target)
+	}
 	compose, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/docker-compose.yml"))
 	if err != nil {
 		t.Fatal(err)
@@ -602,6 +605,43 @@ func TestMonitorOwnsDeliveryAlertsAndRunbook(t *testing.T) {
 	}
 	if !strings.Contains(string(prometheus), "/etc/prometheus/delivery-rules.yml") || !strings.Contains(string(compose), "./prometheus/delivery-rules.yml:/etc/prometheus/delivery-rules.yml:ro") {
 		t.Fatal("Prometheus does not load the Monitor-owned Delivery rules")
+	}
+}
+
+func TestMonitorOwnsIMAlertsAndRunbookWithoutInventingAQueue(t *testing.T) {
+	_, source, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("resolve architecture test source")
+	}
+	root := filepath.Clean(filepath.Join(filepath.Dir(source), "../.."))
+	rules, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/prometheus/im-rules.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(rules)
+	for _, required := range []string{
+		"DomainryIMDatabasePoolPressure", "DomainryIMDatabasePoolExhausted", "DomainryIMMessagePersistenceDegraded", "DomainryIMMessageDeliverySLOBreached",
+		"docs/runbooks/im-delivery.md#database-pool-capacity", "docs/runbooks/im-delivery.md#synchronous-message-persistence",
+	} {
+		if !strings.Contains(text, required) {
+			t.Fatalf("IM alert assets are missing %q", required)
+		}
+	}
+	for _, forbidden := range []string{"workspace_id", "user_id", "thread_id", "message_id", "session_id", "send_queue", "provider_quota"} {
+		if strings.Contains(strings.ToLower(text), forbidden) {
+			t.Fatalf("IM alert rules contain a high-cardinality label or invented signal %q", forbidden)
+		}
+	}
+	prometheus, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/prometheus/prometheus.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	compose, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/docker-compose.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(prometheus), "/etc/prometheus/im-rules.yml") || !strings.Contains(string(compose), "./prometheus/im-rules.yml:/etc/prometheus/im-rules.yml:ro") {
+		t.Fatal("Prometheus does not load the Monitor-owned IM rules")
 	}
 }
 

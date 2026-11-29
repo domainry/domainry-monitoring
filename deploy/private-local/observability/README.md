@@ -23,7 +23,8 @@ inspector, service graph, exemplar, and trace-to-logs surface.
 Start exactly one business stack and one local Plane instance first. Ensure the
 Runtime ops listener is reachable as `domainry-runtime:8083` on the shared
 network; the fixed local Plane listener is scraped through
-`host.docker.internal:8283`. Edit `prometheus/targets/domainry.json` only when
+`host.docker.internal:8283`, and the one fixed standalone IM listener through
+`host.docker.internal:8092`. Edit `prometheus/targets/domainry.json` only when
 the deployment uses different stable service names. The build
 pulls released private Domainry Go modules through a BuildKit SSH mount. Load
 the Domainry key into the local agent first; the key is never copied into an
@@ -106,6 +107,12 @@ docker run --rm -v "$PWD/prometheus:/etc/prometheus:ro" \
 docker run --rm -v "$PWD/prometheus:/etc/prometheus:ro" \
   -w /etc/prometheus --entrypoint promtool \
   prom/prometheus:v3.15.1 test rules library-rules.test.yml
+docker run --rm -v "$PWD/prometheus:/etc/prometheus:ro" \
+  -w /etc/prometheus --entrypoint promtool \
+  prom/prometheus:v3.15.1 test rules delivery-rules.test.yml
+docker run --rm -v "$PWD/prometheus:/etc/prometheus:ro" \
+  -w /etc/prometheus --entrypoint promtool \
+  prom/prometheus:v3.15.1 test rules im-rules.test.yml
 ```
 
 Rule loading is not the alert acceptance gate. Before production use, trigger
