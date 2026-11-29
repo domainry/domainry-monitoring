@@ -718,6 +718,15 @@ func TestOTelTraceEgressIsFailClosedAndOwnerEvidenceIsInterlinked(t *testing.T) 
 	if strings.Count(collectorText, "error_mode: propagate") < 2 {
 		t.Fatal("Collector sanitize and event-drop policies must fail closed")
 	}
+	for _, required := range []string{
+		"domainry.span.kind", "domainry.attempt", "domainry.tool.name", "domainry.finish_reason", "domainry.evaluation.summary",
+		"domainry.gen_ai.first_token_ms", "gen_ai.system", "gen_ai.request.model", "gen_ai.response.model",
+		"gen_ai.usage.input_tokens", "gen_ai.usage.output_tokens", "gen_ai.usage.total_tokens", "gen_ai.usage.cost_usd",
+	} {
+		if !strings.Contains(collectorText, required) {
+			t.Fatalf("Collector Agent trace allowlist is missing %q", required)
+		}
+	}
 	for _, forbidden := range []string{
 		"gen_ai.prompt", "gen_ai.completion", "db.statement", "db.query.text", "tool.arguments", "tool.result",
 		"request.body", "response.body", "content_reference", "authorization", "cookie", "api_key", "password",

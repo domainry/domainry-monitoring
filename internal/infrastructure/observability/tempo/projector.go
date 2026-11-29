@@ -13,9 +13,9 @@ import (
 )
 
 var safeSpanAttributes = map[string]struct{}{
-	"domainry.owner": {}, "domainry.module": {}, "domainry.span.kind": {}, "domainry.outcome": {}, "domainry.execution_id": {},
-	"domainry.attempt": {}, "domainry.tool.name": {}, "domainry.first_token_ms": {}, "domainry.finish_reason": {}, "domainry.evaluation.summary": {},
-	"gen_ai.operation.name": {}, "gen_ai.request.model": {}, "gen_ai.response.model": {}, "gen_ai.usage.input_tokens": {}, "gen_ai.usage.output_tokens": {}, "gen_ai.usage.total_tokens": {}, "gen_ai.usage.cost_usd": {},
+	"domainry.owner": {}, "domainry.module": {}, "domainry.operation.key": {}, "domainry.operation.kind": {}, "domainry.span.kind": {}, "domainry.outcome": {}, "domainry.execution_id": {},
+	"domainry.error.code": {}, "domainry.error.kind": {}, "domainry.attempt": {}, "domainry.queue.wait_ms": {}, "domainry.tool.name": {}, "domainry.finish_reason": {}, "domainry.evaluation.summary": {},
+	"domainry.gen_ai.first_token_ms": {}, "domainry.gen_ai.cost": {}, "gen_ai.system": {}, "gen_ai.operation.name": {}, "gen_ai.request.model": {}, "gen_ai.response.model": {}, "gen_ai.usage.input_tokens": {}, "gen_ai.usage.output_tokens": {}, "gen_ai.usage.total_tokens": {}, "gen_ai.usage.cost_usd": {},
 	"http.request.method": {}, "http.route": {}, "http.response.status_code": {}, "server.address": {}, "server.port": {},
 	"db.system.name": {}, "messaging.system": {}, "messaging.operation.type": {}, "dependency.name": {}, "dependency.operation": {}, "error.type": {},
 }
