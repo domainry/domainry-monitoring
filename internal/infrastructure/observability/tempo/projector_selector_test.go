@@ -337,3 +337,31 @@ func TestTraceDetailSelectorProjectsPlaneDeliveryWithoutManifestOrArtifactIdenti
 		}
 	}
 }
+
+func TestTraceDetailSelectorProjectsDeliveryCommandWithoutCustomerOrIdempotencyContent(t *testing.T) {
+	attributes := allowedAttributes([]keyValue{
+		{Key: "domainry.owner", Value: anyValue{StringValue: "delivery"}},
+		{Key: "domainry.module", Value: anyValue{StringValue: "delivery"}},
+		{Key: "domainry.operation.key", Value: anyValue{StringValue: "delivery.command.execute"}},
+		{Key: "domainry.operation.kind", Value: anyValue{StringValue: "command"}},
+		{Key: "domainry.span.kind", Value: anyValue{StringValue: "delivery"}},
+		{Key: "domainry.execution_id", Value: anyValue{StringValue: "op_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
+		{Key: "domainry.content.reference", Value: anyValue{StringValue: "delivery_operation:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}},
+		{Key: "workspace_id", Value: anyValue{StringValue: "workspace-secret"}},
+		{Key: "resource_id", Value: anyValue{StringValue: "product-secret"}},
+		{Key: "client_id", Value: anyValue{StringValue: "idempotency-secret"}},
+		{Key: "request_fingerprint", Value: anyValue{StringValue: "fingerprint-secret"}},
+		{Key: "requested_by", Value: anyValue{StringValue: "actor-secret"}},
+		{Key: "request_payload", Value: anyValue{StringValue: `{"credential":"request-secret"}`}},
+		{Key: "result_json", Value: anyValue{StringValue: `{"customer":"result-secret"}`}},
+	})
+	selector := traceDetailSelector(attributes)
+	if selector == nil || selector.Owner != "delivery" || selector.OwnerExecutionID != "op_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" || selector.ContentReference != "delivery_operation:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" || selector.OperationKey != "delivery.command.execute" || selector.SpanKind != "delivery" || selector.Attempt != nil || selector.Step != nil {
+		t.Fatalf("selector=%+v", selector)
+	}
+	for _, forbidden := range []string{"workspace_id", "resource_id", "client_id", "request_fingerprint", "requested_by", "request_payload", "result_json"} {
+		if _, projected := attributes[forbidden]; projected {
+			t.Fatalf("Delivery private field %q projected into trace attributes: %v", forbidden, attributes)
+		}
+	}
+}
