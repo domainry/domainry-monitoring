@@ -1,7 +1,9 @@
 package saas
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	identitysdk "github.com/domainry/domainry-identity-sdk"
+	monitoringcontract "github.com/domainry/domainry-monitoring-sdk/contract"
 	monitoring "github.com/domainry/domainry-monitoring/internal/application/monitoring"
 )
 
@@ -45,6 +49,36 @@ func (reader productMetricReader) Instant(_ context.Context, key monitoring.Metr
 type productAlertReader struct{}
 
 func (productAlertReader) Active(context.Context) ([]monitoring.AlertView, error) {
+	return []monitoring.AlertView{}, nil
+}
+
+type productControlTarget struct {
+	calls int
+	now   time.Time
+}
+
+func (target *productControlTarget) Execute(_ context.Context, request monitoringcontract.ControlRequest, credential monitoring.ControlCredential, key string) (monitoringcontract.ControlReceipt, error) {
+	target.calls++
+	if credential.Authorization != "Bearer user-session" || credential.WorkspaceID != "workspace-1" || key != "control-1" {
+		return monitoringcontract.ControlReceipt{}, errors.New("unexpected forwarded control identity")
+	}
+	return monitoringcontract.ControlReceipt{
+		ContractVersion: monitoringcontract.ControlContractVersion, Owner: request.Owner, Control: request.Control, ResourceType: request.ResourceType, ResourceID: request.ResourceID,
+		OperationID: "operation-1", Outcome: "succeeded", ResourceState: "succeeded", ExecutedAt: target.now,
+		Verification: &monitoringcontract.ControlVerification{Status: monitoringcontract.ControlVerificationVerified, ResourceState: "succeeded", QueueKey: "report.snapshot_recovery", QueueState: monitoringcontract.ControlQueueConverged, ObservedAt: target.now},
+	}, nil
+}
+
+type productControlAlertReader struct {
+	calls int
+	now   time.Time
+}
+
+func (reader *productControlAlertReader) Active(context.Context) ([]monitoring.AlertView, error) {
+	reader.calls++
+	if reader.calls == 1 {
+		return []monitoring.AlertView{{Fingerprint: "0123456789abcdef", Name: "DomainryReportSnapshotFailed", Owner: "report", State: monitoring.AlertStateFiring, StartedAt: reader.now.Add(-time.Minute)}}, nil
+	}
 	return []monitoring.AlertView{}, nil
 }
 
@@ -118,8 +152,61 @@ func TestProductReadAPIRequiresAuthUnlessLocalReadOnlyIsExplicit(t *testing.T) {
 	}
 	controls := httptest.NewRecorder()
 	local.Routes().ServeHTTP(controls, httptest.NewRequest(http.MethodGet, "/api/monitoring/v2/controls", nil))
-	if controls.Code != http.StatusOK || !strings.Contains(controls.Body.String(), `"permission":"agent.operations.retry"`) || !strings.Contains(controls.Body.String(), `"availability":"available"`) {
+	if controls.Code != http.StatusOK || !strings.Contains(controls.Body.String(), `"permission":"agent.operations.retry"`) || !strings.Contains(controls.Body.String(), `"availability":"available"`) || !strings.Contains(controls.Body.String(), `"execution_enabled":false`) {
 		t.Fatalf("controls status=%d body=%s", controls.Code, controls.Body.String())
+	}
+}
+
+func TestProductControlRequiresIdentityAndReturnsCombinedRecoveryEvidence(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	target := &productControlTarget{now: now}
+	alerts := &productControlAlertReader{now: now}
+	controls, err := monitoring.NewControlService(target, alerts, []byte(strings.Repeat("k", 32)), func() time.Time { return now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	guard := testProductGuard(map[string]bool{monitoring.PermissionControlExecute: true})
+	handler, err := New(Options{Queries: productQueries(t), Controls: controls, ProductGuard: guard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := []byte(`{"resource_type":"report","resource_id":"sales","reason":"Recover snapshot","alert_fingerprint":"0123456789abcdef"}`)
+	request := httptest.NewRequest(http.MethodPost, "/api/monitoring/v2/controls/report/report.retry", bytes.NewReader(payload))
+	request.Header.Set("Authorization", "Bearer user-session")
+	request.Header.Set("X-Workspace-ID", "workspace-1")
+	request.Header.Set("Idempotency-Key", "control-1")
+	response := httptest.NewRecorder()
+	handler.Routes().ServeHTTP(response, request)
+	if response.Code != http.StatusOK || target.calls != 1 || !strings.Contains(response.Body.String(), `"status":"verified"`) || !strings.Contains(response.Body.String(), `"state":"resolved"`) || !strings.Contains(response.Body.String(), `"verification_proof":"`) {
+		t.Fatalf("status=%d calls=%d body=%s", response.Code, target.calls, response.Body.String())
+	}
+	if response.Header().Get("Cache-Control") != "no-store" || response.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("headers=%v", response.Header())
+	}
+
+	denied, err := New(Options{Queries: productQueries(t), Controls: controls, ProductGuard: testProductGuard(map[string]bool{})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request = httptest.NewRequest(http.MethodPost, "/api/monitoring/v2/controls/report/report.retry", bytes.NewReader(payload))
+	request.Header.Set("Authorization", "Bearer user-session")
+	request.Header.Set("X-Workspace-ID", "workspace-1")
+	request.Header.Set("Idempotency-Key", "control-2")
+	response = httptest.NewRecorder()
+	denied.Routes().ServeHTTP(response, request)
+	if response.Code != http.StatusForbidden || target.calls != 1 {
+		t.Fatalf("denied status=%d calls=%d", response.Code, target.calls)
+	}
+}
+
+func TestProductControlCannotBeEnabledInUnauthenticatedLocalMode(t *testing.T) {
+	now := time.Now().UTC()
+	controls, err := monitoring.NewControlService(&productControlTarget{now: now}, &productControlAlertReader{now: now}, []byte(strings.Repeat("k", 32)), func() time.Time { return now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = New(Options{Queries: productQueries(t), Controls: controls, AllowUnauthenticatedRead: true}); err == nil {
+		t.Fatal("unauthenticated local mode accepted recovery controls")
 	}
 }
 
@@ -134,7 +221,8 @@ func testProductGuard(permissions map[string]bool) ProductGuard {
 				http.Error(response, "forbidden", http.StatusForbidden)
 				return
 			}
-			next.ServeHTTP(response, request)
+			identity := identitysdk.RequestIdentity{Principal: identitysdk.Principal{Known: true, WorkspaceID: "workspace-1", UserID: "user-1"}, AccessToken: "user-session"}
+			next.ServeHTTP(response, request.WithContext(identitysdk.WithRequestIdentity(request.Context(), identity)))
 		})
 	}
 }

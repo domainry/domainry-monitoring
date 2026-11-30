@@ -4,14 +4,14 @@ import {
   CircleGauge, DatabaseZap, ExternalLink, Gauge, GitBranch, HardDrive, LayoutDashboard,
   Menu, Network, RefreshCw, Search, ServerCog, ShieldAlert, TimerReset, Wrench, X,
 } from "lucide-react"
-import { MonitorAPIError, readAlerts, readCapacity, readControls, readOverview, readPipeline, readQueues, readServices, readTraceLink, searchTraces } from "./api"
+import { executeControl, MonitorAPIError, readAlerts, readCapacity, readControls, readOverview, readPipeline, readQueues, readServices, readTraceLink, searchTraces } from "./api"
 import {
   availabilityLabel, formatBytes, formatDateTime, formatDuration, formatNumber, formatSeconds,
   severityLabel, toneForStatus, traceStatusLabel,
 } from "./format"
 import type {
-  AlertView, CapacityEvidence, ControlInventory, Diagnosis, OwnerInventory, Overview, PipelineSignal, PipelineSnapshot, QueueEvidence, QueueSnapshot, TraceFilters,
-  TraceSearchResult, TraceSummary,
+  AlertView, CapacityEvidence, ControlEvidence, ControlInventory, Diagnosis, OwnerInventory, Overview, PipelineSignal, PipelineSnapshot, QueueEvidence, QueueSnapshot,
+  RecoveryControlInput, RecoveryControlReceipt, TraceFilters, TraceSearchResult, TraceSummary,
 } from "./types"
 import { useResource, type ResourceState } from "./use-resource"
 
@@ -33,7 +33,7 @@ const pageTitles: Record<RouteKey, { kicker: string; title: string; description:
   capacity: { kicker: "Capacity", title: "容量与余量", description: "统一展示 current / limit / headroom、利用率和耗尽或排空时间。" },
   queues: { kicker: "Queues", title: "队列与积压", description: "统一展示 backlog、最老等待、流入/完成速率、收敛状态和排空时间。" },
   services: { kicker: "Owners", title: "服务与 Owner", description: "所有 Domainry 模块的观测统一收敛，但状态仍由 Owner 权威提供。" },
-  controls: { kicker: "Recovery", title: "恢复控制", description: "只读展示 Owner 真实声明的 pause、resume、retry、redrive 与 reconcile 能力。" },
+  controls: { kicker: "Recovery", title: "恢复控制", description: "从活跃告警发起 Owner 控制，并联合验证权威状态、队列收敛和告警恢复。" },
   alerts: { kicker: "Incidents", title: "告警与 Runbook", description: "告警规则、通知和恢复证据由 Monitor 统一拥有。" },
   traces: { kicker: "Tracing", title: "Trace 与日志", description: "Monitor 给出业务诊断入口，完整树、瀑布和 Span 详情复用 Grafana Tempo。" },
   pipeline: { kicker: "Telemetry", title: "监控采集链路", description: "监控系统也必须可观测；缺测、过期和未配置不能伪装成健康。" },
@@ -76,7 +76,7 @@ function ActiveFilter({ owner, onClear }: { owner: string; onClear: () => void }
   return <button className="active-filter" onClick={onClear}><span>Owner</span><strong>{owner}</strong><X /></button>
 }
 
-function AppShell({ route, children, refreshing, onRefresh }: { route: RouteKey; children: ReactNode; refreshing: boolean; onRefresh: () => void }) {
+function AppShell({ route, children, refreshing, onRefresh, controlEnabled = false }: { route: RouteKey; children: ReactNode; refreshing: boolean; onRefresh: () => void; controlEnabled?: boolean }) {
   const [mobileOpen, setMobileOpen] = useState(false)
   const page = pageTitles[route]
   useEffect(() => setMobileOpen(false), [route])
@@ -90,7 +90,7 @@ function AppShell({ route, children, refreshing, onRefresh }: { route: RouteKey;
         </div>
         <div className="environment-card">
           <span className="status-dot" data-tone="normal" />
-          <div><strong>本地观测平面</strong><small>单实例 · 只读诊断</small></div>
+          <div><strong>统一观测平面</strong><small>单实例 · Owner 权威证据</small></div>
         </div>
         <nav>
           <span className="nav-label">OPERATIONS</span>
@@ -115,7 +115,7 @@ function AppShell({ route, children, refreshing, onRefresh }: { route: RouteKey;
           <button className="mobile-menu icon-button" onClick={() => setMobileOpen(true)} aria-label="打开导航"><Menu /></button>
           <div className="page-identity"><span>{page.kicker}</span><strong>{page.title}</strong></div>
           <div className="masthead-actions">
-            <span className="readonly-badge">READ ONLY</span>
+            <span className={`readonly-badge ${controlEnabled ? "is-enabled" : ""}`}>{controlEnabled ? "CONTROL ENABLED" : "READ ONLY"}</span>
             <a className="secondary-button expert-link" href="http://127.0.0.1:3300/explore" target="_blank" rel="noreferrer">Grafana 专家视图 <ExternalLink /></a>
             <button className="primary-button" onClick={onRefresh} disabled={refreshing}><RefreshCw className={refreshing ? "is-spinning" : ""} />刷新证据</button>
           </div>
@@ -305,15 +305,137 @@ function controlRiskTone(risk: "low" | "medium" | "high") {
   return "normal"
 }
 
-function ControlsPage({ state, reload }: { state: ResourceState<ControlInventory>; reload: () => void }) {
+function controlActionKey(control: ControlEvidence) {
+  return control.key.startsWith(`${control.owner}.`) ? control.key : `${control.owner}.${control.key}`
+}
+
+function recoveryTone(status: "pending" | "verified" | "failed") {
+  if (status === "verified") return "normal"
+  if (status === "failed") return "critical"
+  return "warning"
+}
+
+function recoveryStatusLabel(status: "pending" | "verified" | "failed") {
+  if (status === "verified") return "恢复已验证"
+  if (status === "failed") return "恢复失败"
+  return "等待收敛"
+}
+
+function queueVerificationLabel(state?: string) {
+  if (state === "converged") return "队列已收敛"
+  if (state === "not_converging") return "队列未收敛"
+  if (state === "pending") return "队列处理中"
+  return "没有队列证据"
+}
+
+function alertVerificationLabel(state: string) {
+  if (state === "resolved") return "告警已恢复"
+  if (state === "firing") return "告警仍在触发"
+  if (state === "suppressed") return "告警仍被抑制"
+  return "告警状态未知"
+}
+
+function RecoveryControlPanel({ control, alerts, alertsState, onClose }: {
+  control: ControlEvidence
+  alerts: AlertView[]
+  alertsState: ResourceState<{ alerts: AlertView[] }>
+  onClose: () => void
+}) {
+  const matchingAlerts = alerts.filter((alert) => alert.owner === control.owner && (alert.state === "firing" || alert.state === "suppressed"))
+  const [input, setInput] = useState({
+    resourceType: control.owner,
+    resourceID: "",
+    reason: "",
+    reference: "",
+    expectedRevision: "",
+    alertFingerprint: matchingAlerts[0]?.fingerprint ?? "",
+  })
+  const [idempotencyKey, setIdempotencyKey] = useState("")
+  const [receipt, setReceipt] = useState<RecoveryControlReceipt>()
+  const [submitting, setSubmitting] = useState(false)
+  const [failure, setFailure] = useState<Error>()
+  const locked = receipt !== undefined
+  const canSubmit = input.resourceType.trim() !== "" && input.resourceID.trim() !== "" && input.reason.trim() !== "" && input.alertFingerprint !== "" && !submitting
+
+  const run = async () => {
+    if (!canSubmit) return
+    const key = idempotencyKey || `monitor-control-${crypto.randomUUID()}`
+    const payload: RecoveryControlInput = {
+      resource_type: input.resourceType.trim(),
+      resource_id: input.resourceID.trim(),
+      reason: input.reason.trim(),
+      alert_fingerprint: input.alertFingerprint,
+    }
+    const reference = input.reference.trim()
+    if (reference) payload.reference = reference
+    if (input.expectedRevision.trim() !== "") payload.expected_revision = Number(input.expectedRevision)
+    if (receipt?.verification_proof) payload.verification_proof = receipt.verification_proof
+    setSubmitting(true)
+    setFailure(undefined)
+    try {
+      const next = await executeControl(control.owner, controlActionKey(control), payload, key)
+      setIdempotencyKey(key)
+      setReceipt(next)
+    } catch (cause) {
+      setFailure(cause instanceof Error ? cause : new Error("恢复控制请求失败"))
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const reset = () => {
+    setReceipt(undefined)
+    setIdempotencyKey("")
+    setFailure(undefined)
+  }
+
+  return <section className="surface recovery-workbench">
+    <header className="recovery-workbench-header">
+      <div><span className="section-kicker">RECOVERY RUN · {control.owner}</span><h2>{controlActionKey(control)}</h2><p>{control.label} · {control.permission}</p></div>
+      <button className="secondary-button" onClick={onClose}>关闭</button>
+    </header>
+    <div className="recovery-layout">
+      <div className="recovery-form">
+        <label><span>活跃告警</span><select disabled={locked} value={input.alertFingerprint} onChange={(event) => setInput({ ...input, alertFingerprint: event.target.value })}>
+          <option value="">选择同 Owner 的告警</option>
+          {matchingAlerts.map((alert) => <option key={alert.fingerprint} value={alert.fingerprint}>{alert.summary || alert.name}</option>)}
+        </select></label>
+        <label><span>资源类型</span><input disabled={locked} value={input.resourceType} maxLength={64} onChange={(event) => setInput({ ...input, resourceType: event.target.value })} /></label>
+        <label><span>资源 ID</span><input disabled={locked} value={input.resourceID} maxLength={256} placeholder="Owner 权威资源标识" onChange={(event) => setInput({ ...input, resourceID: event.target.value })} /></label>
+        <label className="is-wide"><span>恢复原因</span><input disabled={locked} value={input.reason} maxLength={512} placeholder="说明为什么需要执行该动作" onChange={(event) => setInput({ ...input, reason: event.target.value })} /></label>
+        <label><span>事件引用（可选）</span><input disabled={locked} value={input.reference} maxLength={256} onChange={(event) => setInput({ ...input, reference: event.target.value })} /></label>
+        <label><span>预期版本（可选）</span><input disabled={locked} type="number" min="0" step="1" value={input.expectedRevision} onChange={(event) => setInput({ ...input, expectedRevision: event.target.value })} /></label>
+        {matchingAlerts.length === 0 ? <div className="recovery-gate is-wide" data-tone="warning"><AlertTriangle /><span><strong>没有可绑定的活跃告警</strong><small>{alertsState.kind === "failed" ? "告警证据读取失败，控制不会开放。" : "恢复动作只能从同一 Owner 的 firing / suppressed 告警发起。"}</small></span></div> : null}
+        {failure ? <div className="recovery-gate is-wide" data-tone="critical"><ShieldAlert /><span><strong>控制未完成</strong><small>{failure instanceof MonitorAPIError ? failure.code : failure.message}</small></span></div> : null}
+        <div className="recovery-form-actions is-wide">
+          {receipt ? <button className="secondary-button" onClick={reset}>新建操作</button> : null}
+          <button className="primary-button" disabled={!canSubmit} onClick={run}><RefreshCw className={submitting ? "is-spinning" : ""} />{receipt ? "重新验证同一操作" : "执行并验证"}</button>
+        </div>
+      </div>
+      <div className="recovery-evidence">
+        {receipt ? <>
+          <div className="recovery-summary" data-tone={recoveryTone(receipt.verification.status)}><StatusPill tone={recoveryTone(receipt.verification.status)}>{recoveryStatusLabel(receipt.verification.status)}</StatusPill><strong>{receipt.control.operation_id}</strong><small>{receipt.control.replayed ? "幂等重放，只刷新验证证据" : "Owner mutation 已提交"} · {formatDateTime(receipt.verification.observed_at)}</small></div>
+          <div className="evidence-step" data-tone={recoveryTone(receipt.verification.source.status)}><span>1</span><div><small>OWNER SOURCE</small><strong>{receipt.verification.source.resource_state}</strong><p>{receipt.verification.source.status === "verified" ? "Owner 权威状态已恢复" : receipt.verification.source.status === "failed" ? "Owner 判定恢复失败" : "Owner 仍在处理"}</p></div></div>
+          <div className="evidence-step" data-tone={receipt.verification.source.queue_state === "converged" ? "normal" : receipt.verification.source.queue_state === "not_converging" ? "critical" : "warning"}><span>2</span><div><small>QUEUE CONVERGENCE</small><strong>{queueVerificationLabel(receipt.verification.source.queue_state)}</strong><p>{receipt.verification.source.queue_key || "此控制没有声明队列"}</p></div></div>
+          <div className="evidence-step" data-tone={receipt.verification.alert.state === "resolved" ? "normal" : receipt.verification.alert.availability !== "available" ? "unknown" : "warning"}><span>3</span><div><small>ALERTMANAGER</small><strong>{alertVerificationLabel(receipt.verification.alert.state)}</strong><p>{receipt.verification.alert.name} · {availabilityLabel[receipt.verification.alert.availability]}</p></div></div>
+        </> : <div className="recovery-empty"><CircleGauge /><strong>尚未执行恢复动作</strong><p>执行成功不等于恢复成功。这里会同时显示 Owner 状态、队列收敛和原告警是否消失。</p></div>}
+      </div>
+    </div>
+  </section>
+}
+
+function ControlsPage({ state, reload, alertsState }: { state: ResourceState<ControlInventory>; reload: () => void; alertsState: ResourceState<{ alerts: AlertView[] }> }) {
   const owner = currentQuery("owner")
+  const [selected, setSelected] = useState<ControlEvidence>()
   return <StateSurface state={state} title="恢复控制能力" onRetry={reload}>{(value) => {
     const controls = value.controls.filter((control) => !owner || control.owner === owner)
+    const alerts = alertsState.value?.alerts ?? []
     return <div className="control-page">
-      <section className="control-callout"><Wrench /><div><strong>能力与恢复结论都来自 Owner</strong><p>当前控制台只读展示能力、风险和权限；认证后的 Runtime 执行入口负责幂等、Audit，并用同一操作重放刷新 pending / verified / failed 权威验证，不在 Monitor 复制业务状态。</p></div><div className="filter-stack"><ActiveFilter owner={owner} onClear={() => navigate("controls")} /><StatusPill tone={toneForStatus(value.availability)}>{availabilityLabel[value.availability]}</StatusPill></div></section>
-      <section className="surface control-table"><SectionHeader kicker="SOURCE-OWNED CONTROLS" title={owner ? `${owner} · ${controls.length} 项恢复能力` : `${controls.length} 项恢复能力`} action={<span className="readonly-badge">READ ONLY</span>} />
-        <div className="control-head"><span>Owner / Control</span><span>能力</span><span>风险</span><span>执行权限</span><span>最近证据</span></div>
-        {controls.map((control) => <div className="control-row" key={`${control.owner}:${control.service || ""}:${control.key}`}><span className="owner-cell"><span className="owner-avatar">{control.owner.slice(0, 2).toUpperCase()}</span><span><strong>{control.owner}.{control.key}</strong><small>{control.service || control.module || "Owner Provider"}</small></span></span><span className="control-label"><strong>{control.label}</strong><small>{control.effect === "write" ? "写操作" : control.effect}</small></span><span><StatusPill tone={controlRiskTone(control.risk)}>{control.risk === "high" ? "高风险" : control.risk === "medium" ? "中风险" : "低风险"}</StatusPill></span><code>{control.permission}</code><time>{formatDateTime(control.observed_at)}</time></div>)}
+      <section className="control-callout"><Wrench /><div><strong>执行与恢复结论来自不同权威边界</strong><p>Runtime 负责 Identity 权限、Data Scope、幂等和 Audit；Owner 返回资源与队列状态；Monitor 只核验发起操作时绑定的告警是否消失。</p></div><div className="filter-stack"><ActiveFilter owner={owner} onClear={() => navigate("controls")} /><StatusPill tone={toneForStatus(value.availability)}>{availabilityLabel[value.availability]}</StatusPill></div></section>
+      {value.execution_enabled && selected ? <RecoveryControlPanel key={`${selected.owner}:${selected.key}`} control={selected} alerts={alerts} alertsState={alertsState} onClose={() => setSelected(undefined)} /> : null}
+      <section className="surface control-table"><SectionHeader kicker="SOURCE-OWNED CONTROLS" title={owner ? `${owner} · ${controls.length} 项恢复能力` : `${controls.length} 项恢复能力`} action={<span className={`readonly-badge ${value.execution_enabled ? "is-enabled" : ""}`}>{value.execution_enabled ? "CONTROL ENABLED" : "READ ONLY"}</span>} />
+        <div className={`control-head ${value.execution_enabled ? "has-action" : ""}`}><span>Owner / Control</span><span>能力</span><span>风险</span><span>执行权限</span><span>最近证据</span>{value.execution_enabled ? <span>动作</span> : null}</div>
+        {controls.map((control) => <div className={`control-row ${value.execution_enabled ? "has-action" : ""}`} key={`${control.owner}:${control.service || ""}:${control.key}`}><span className="owner-cell"><span className="owner-avatar">{control.owner.slice(0, 2).toUpperCase()}</span><span><strong>{controlActionKey(control)}</strong><small>{control.service || control.module || "Owner Provider"}</small></span></span><span className="control-label"><strong>{control.label}</strong><small>{control.effect === "write" ? "写操作" : control.effect}</small></span><span><StatusPill tone={controlRiskTone(control.risk)}>{control.risk === "high" ? "高风险" : control.risk === "medium" ? "中风险" : "低风险"}</StatusPill></span><code>{control.permission}</code><time>{formatDateTime(control.observed_at)}</time>{value.execution_enabled ? <button className="secondary-button control-action" onClick={() => setSelected(control)}>发起恢复</button> : null}</div>)}
         {controls.length === 0 ? <EmptyState title={owner ? `Owner ${owner} 暂无恢复控制证据` : "暂无恢复控制证据"} description={value.availability === "available" ? "当前 Owner 没有声明控制能力。" : "Prometheus 尚未返回 owner_control_info；这不是零能力结论，请检查采集链路。"} /> : null}
       </section>
     </div>
@@ -435,12 +557,13 @@ export default function App() {
     if (route === "pipeline") return pipeline
     return overview
   }, [alerts, capacity, controls, overview, pipeline, queues, route, services])
-  return <AppShell route={route} refreshing={active.state.kind === "loading"} onRefresh={active.reload}>
+  const controlEnabled = route === "controls" && controls.state.value?.execution_enabled === true
+  return <AppShell route={route} refreshing={active.state.kind === "loading"} onRefresh={active.reload} controlEnabled={controlEnabled}>
     {route === "overview" ? <OverviewPage {...overview} /> : null}
     {route === "capacity" ? <CapacityPage {...capacity} /> : null}
     {route === "queues" ? <QueuesPage {...queues} /> : null}
     {route === "services" ? <ServicesPage {...services} /> : null}
-    {route === "controls" ? <ControlsPage {...controls} /> : null}
+    {route === "controls" ? <ControlsPage {...controls} alertsState={alerts.state} /> : null}
     {route === "alerts" ? <AlertsPage {...alerts} /> : null}
     {route === "traces" ? <TracesPage key={locationKey} /> : null}
     {route === "pipeline" ? <PipelinePage {...pipeline} /> : null}

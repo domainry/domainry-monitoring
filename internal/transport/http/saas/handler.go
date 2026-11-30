@@ -1,7 +1,9 @@
 package saas
 
 import (
+	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	stdhttp "net/http"
 	"os"
@@ -12,10 +14,14 @@ import (
 	"time"
 
 	"github.com/domainry/domainry-foundation/httpresponse"
+	identitysdk "github.com/domainry/domainry-identity-sdk"
+	monitoringcontract "github.com/domainry/domainry-monitoring-sdk/contract"
 	monitoringapplication "github.com/domainry/domainry-monitoring/internal/application/monitoring"
 )
 
 var stableTraceFilter = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$`)
+
+const productMutationMaxBytes = 32 << 10
 
 // ProductGuard applies Identity authentication and one exact permission to a
 // browser-facing product route. Internal collection endpoints deliberately use
@@ -24,12 +30,14 @@ type ProductGuard func(permission string, next stdhttp.Handler) stdhttp.Handler
 
 type Options struct {
 	Queries                  *monitoringapplication.QueryService
+	Controls                 *monitoringapplication.ControlService
 	WebRoot                  string
 	AllowUnauthenticatedRead bool
 	ProductGuard             ProductGuard
 }
 type Handler struct {
 	queries                  *monitoringapplication.QueryService
+	controlService           *monitoringapplication.ControlService
 	webRoot                  string
 	allowUnauthenticatedRead bool
 	productGuard             ProductGuard
@@ -38,11 +46,14 @@ type Handler struct {
 
 func New(options Options) (*Handler, error) {
 	handler := &Handler{
-		queries: options.Queries, webRoot: strings.TrimSpace(options.WebRoot),
+		queries: options.Queries, controlService: options.Controls, webRoot: strings.TrimSpace(options.WebRoot),
 		allowUnauthenticatedRead: options.AllowUnauthenticatedRead, productGuard: options.ProductGuard, mux: stdhttp.NewServeMux(),
 	}
 	if handler.queries != nil && !handler.allowUnauthenticatedRead && handler.productGuard == nil {
 		return nil, errors.New("monitoring product Identity guard is required")
+	}
+	if handler.controlService != nil && (handler.allowUnauthenticatedRead || handler.productGuard == nil) {
+		return nil, errors.New("monitoring recovery controls require the authenticated product boundary")
 	}
 	if handler.webRoot != "" {
 		info, err := os.Stat(handler.webRoot)
@@ -79,6 +90,9 @@ func (s *Handler) register() {
 		s.mux.Handle("GET /api/monitoring/v2/logs", s.productRead(monitoringapplication.PermissionLogRead, stdhttp.HandlerFunc(s.logs)))
 		s.mux.Handle("GET /api/monitoring/v2/pipeline", s.productRead(monitoringapplication.PermissionPipelineRead, stdhttp.HandlerFunc(s.pipeline)))
 	}
+	if s.controlService != nil {
+		s.mux.Handle("POST /api/monitoring/v2/controls/{owner}/{control}", s.productWrite(monitoringapplication.PermissionControlExecute, stdhttp.HandlerFunc(s.executeControl)))
+	}
 	if s.webRoot != "" {
 		s.mux.Handle("GET /", s.web())
 	}
@@ -88,6 +102,10 @@ func (s *Handler) productRead(permission string, next stdhttp.Handler) stdhttp.H
 	if s.allowUnauthenticatedRead {
 		return next
 	}
+	return s.productGuard(permission, next)
+}
+
+func (s *Handler) productWrite(permission string, next stdhttp.Handler) stdhttp.Handler {
 	return s.productGuard(permission, next)
 }
 
@@ -104,7 +122,84 @@ func (s *Handler) modules(w stdhttp.ResponseWriter, r *stdhttp.Request) {
 }
 
 func (s *Handler) controls(w stdhttp.ResponseWriter, r *stdhttp.Request) {
-	writeJSON(w, stdhttp.StatusOK, s.queries.Controls(r.Context()))
+	result := s.queries.Controls(r.Context())
+	result.ExecutionEnabled = s.controlService != nil
+	writeJSON(w, stdhttp.StatusOK, result)
+}
+
+type recoveryControlInput struct {
+	ResourceType      string `json:"resource_type,omitempty"`
+	ResourceID        string `json:"resource_id,omitempty"`
+	Reason            string `json:"reason"`
+	Reference         string `json:"reference,omitempty"`
+	ExpectedRevision  *int64 `json:"expected_revision,omitempty"`
+	AlertFingerprint  string `json:"alert_fingerprint"`
+	VerificationProof string `json:"verification_proof,omitempty"`
+}
+
+func (s *Handler) executeControl(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+	r.Body = stdhttp.MaxBytesReader(w, r.Body, productMutationMaxBytes)
+	var input recoveryControlInput
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&input); err != nil || decoder.Decode(&struct{}{}) != io.EOF {
+		writeProductError(w, r, stdhttp.StatusBadRequest, "monitoring.control_invalid")
+		return
+	}
+	request := monitoringcontract.ControlRequest{
+		ContractVersion: monitoringcontract.ControlContractVersion,
+		Owner:           strings.TrimSpace(r.PathValue("owner")), Control: strings.TrimSpace(r.PathValue("control")),
+		ResourceType: input.ResourceType, ResourceID: input.ResourceID, Reason: input.Reason, Reference: input.Reference, ExpectedRevision: input.ExpectedRevision,
+	}
+	identity, ok := identitysdk.RequestIdentityFromContext(r.Context())
+	if !ok || !identity.Principal.Known || strings.TrimSpace(identity.AccessToken) == "" || strings.TrimSpace(identity.Principal.WorkspaceID) == "" {
+		writeProductError(w, r, stdhttp.StatusUnauthorized, "monitoring.control_identity_required")
+		return
+	}
+	receipt, err := s.controlService.Execute(r.Context(), monitoringapplication.RecoveryControlCommand{
+		Request: request,
+		Credential: monitoringapplication.ControlCredential{
+			Authorization: "Bearer " + identity.AccessToken, WorkspaceID: identity.Principal.WorkspaceID,
+		},
+		IdempotencyKey: r.Header.Get("Idempotency-Key"), AlertFingerprint: input.AlertFingerprint, VerificationProof: input.VerificationProof,
+	})
+	if err != nil {
+		status, code := recoveryControlFailure(err)
+		writeProductError(w, r, status, code)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	writeJSON(w, stdhttp.StatusOK, receipt)
+}
+
+func recoveryControlFailure(err error) (int, string) {
+	switch monitoringapplication.RecoveryControlErrorCodeOf(err) {
+	case monitoringapplication.RecoveryControlErrorInvalid:
+		return stdhttp.StatusBadRequest, "monitoring.control_invalid"
+	case monitoringapplication.RecoveryControlErrorAlertUnavailable:
+		return stdhttp.StatusServiceUnavailable, "monitoring.control_alerts_unavailable"
+	case monitoringapplication.RecoveryControlErrorAlertNotActive:
+		return stdhttp.StatusConflict, "monitoring.control_alert_not_active"
+	}
+	switch monitoringcontract.ControlErrorCodeOf(err) {
+	case monitoringcontract.ControlErrorInvalid:
+		return stdhttp.StatusBadRequest, "monitoring.control_invalid"
+	case monitoringcontract.ControlErrorDenied:
+		return stdhttp.StatusForbidden, "monitoring.control_denied"
+	case monitoringcontract.ControlErrorNotFound:
+		return stdhttp.StatusNotFound, "monitoring.control_not_found"
+	case monitoringcontract.ControlErrorConflict, monitoringcontract.ControlErrorInProgress:
+		return stdhttp.StatusConflict, "monitoring.control_conflict"
+	case monitoringcontract.ControlErrorAuditUnavailable:
+		return stdhttp.StatusServiceUnavailable, "monitoring.control_audit_unavailable"
+	default:
+		return stdhttp.StatusServiceUnavailable, "monitoring.control_unavailable"
+	}
+}
+
+func writeProductError(w stdhttp.ResponseWriter, r *stdhttp.Request, status int, code string) {
+	httpresponse.WriteError(w, r, httpresponse.Failure{Status: status, Code: code})
 }
 
 func (s *Handler) capacity(w stdhttp.ResponseWriter, r *stdhttp.Request) {

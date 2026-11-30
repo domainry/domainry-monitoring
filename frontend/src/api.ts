@@ -6,6 +6,8 @@ import type {
   Overview,
   PipelineSnapshot,
   QueueSnapshot,
+  RecoveryControlInput,
+  RecoveryControlReceipt,
   TraceFilters,
   TraceSearchResult,
 } from "./types"
@@ -55,6 +57,30 @@ export function readServices(signal?: AbortSignal) {
 
 export function readControls(signal?: AbortSignal) {
   return request<ControlInventory>("/api/monitoring/v2/controls", signal)
+}
+
+export async function executeControl(owner: string, control: string, input: RecoveryControlInput, idempotencyKey: string): Promise<RecoveryControlReceipt> {
+  const response = await fetch(`/api/monitoring/v2/controls/${encodeURIComponent(owner)}/${encodeURIComponent(control)}`, {
+    method: "POST",
+    headers: {
+      Accept: "application/json",
+      "Content-Type": "application/json",
+      "Idempotency-Key": idempotencyKey,
+    },
+    credentials: "same-origin",
+    body: JSON.stringify(input),
+  })
+  if (!response.ok) {
+    let code = "monitoring.control_unavailable"
+    try {
+      const body = await response.json() as { code?: string }
+      if (typeof body.code === "string" && body.code) code = body.code
+    } catch {
+      // Do not expose arbitrary target responses to the operator UI.
+    }
+    throw new MonitorAPIError(`恢复控制请求失败（HTTP ${response.status}）`, code, response.status)
+  }
+  return response.json() as Promise<RecoveryControlReceipt>
 }
 
 export function readQueues(signal?: AbortSignal) {

@@ -59,7 +59,62 @@ export interface ControlEvidence {
 export interface ControlInventory {
   generated_at: string
   availability: Availability
+  execution_enabled: boolean
   controls: ControlEvidence[]
+}
+
+export interface RecoveryControlInput {
+  resource_type: string
+  resource_id: string
+  reason: string
+  reference?: string
+  expected_revision?: number
+  alert_fingerprint: string
+  verification_proof?: string
+}
+
+export interface ControlVerificationEvidence {
+  status: "pending" | "verified" | "failed"
+  resource_state: string
+  revision?: number
+  queue_key?: string
+  queue_state?: "pending" | "converged" | "not_converging"
+  observed_at: string
+}
+
+export interface ControlReceipt {
+  contract_version: string
+  owner: string
+  control: string
+  resource_type?: string
+  resource_id?: string
+  operation_id: string
+  outcome: string
+  resource_state?: string
+  revision?: number
+  replayed: boolean
+  executed_at: string
+  verification: ControlVerificationEvidence
+}
+
+export interface AlertVerificationEvidence {
+  fingerprint: string
+  name: string
+  state: "firing" | "suppressed" | "resolved" | "unknown"
+  availability: Availability
+  started_at: string
+  observed_at: string
+}
+
+export interface RecoveryControlReceipt {
+  control: ControlReceipt
+  verification: {
+    status: "pending" | "verified" | "failed"
+    source: ControlVerificationEvidence
+    alert: AlertVerificationEvidence
+    observed_at: string
+  }
+  verification_proof: string
 }
 
 export interface QueueEvidence {

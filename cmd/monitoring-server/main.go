@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -24,6 +25,7 @@ import (
 	"github.com/domainry/domainry-monitoring/internal/infrastructure/observability/prometheus"
 	"github.com/domainry/domainry-monitoring/internal/infrastructure/observability/selfmetrics"
 	"github.com/domainry/domainry-monitoring/internal/infrastructure/observability/tempo"
+	"github.com/domainry/domainry-monitoring/internal/transport/http/controltarget"
 )
 
 func main() {
@@ -65,7 +67,11 @@ func run() (runErr error) {
 		return err
 	}
 	startupFailure = logging.Failure{Stage: "module_assembly"}
-	queryService, err := openQueryService(metrics)
+	queryService, alertReader, err := openQueryService(metrics)
+	if err != nil {
+		return err
+	}
+	controlService, err := openControlService(alertReader)
 	if err != nil {
 		return err
 	}
@@ -99,7 +105,7 @@ func run() (runErr error) {
 		productGuard = productIdentity.ProductGuard()
 	}
 	handler, err := monitoringsaas.New(monitoringsaas.Options{
-		Queries: queryService, WebRoot: webRoot,
+		Queries: queryService, Controls: controlService, WebRoot: webRoot,
 		AllowUnauthenticatedRead: allowLocalRead, ProductGuard: productGuard,
 	})
 	if err != nil {
@@ -145,41 +151,82 @@ func run() (runErr error) {
 	}
 }
 
-func openQueryService(metrics *selfmetrics.Collector) (*monitoringapplication.QueryService, error) {
+func openQueryService(metrics *selfmetrics.Collector) (*monitoringapplication.QueryService, monitoringapplication.AlertReader, error) {
 	prometheusClient, err := prometheus.NewClient(prometheus.Config{Endpoint: firstNonEmpty(os.Getenv("PROMETHEUS_ORIGIN"), "http://127.0.0.1:9090")})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	alertmanagerClient, err := alertmanager.NewClient(alertmanager.Config{Endpoint: firstNonEmpty(os.Getenv("ALERTMANAGER_ORIGIN"), "http://127.0.0.1:9093")})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	tempoClient, err := tempo.NewClient(tempo.Config{Endpoint: firstNonEmpty(os.Getenv("TEMPO_ORIGIN"), "http://127.0.0.1:3200")})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	lokiClient, err := loki.NewClient(loki.Config{
 		Endpoint: firstNonEmpty(os.Getenv("LOKI_ORIGIN"), "http://127.0.0.1:3100"),
 		Tenant:   firstNonEmpty(os.Getenv("LOKI_TENANT"), "runtime|critical"),
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	organization, err := strconv.Atoi(firstNonEmpty(os.Getenv("GRAFANA_ORG_ID"), "1"))
 	if err != nil || organization <= 0 {
-		return nil, errors.New("GRAFANA_ORG_ID must be a positive integer")
+		return nil, nil, errors.New("GRAFANA_ORG_ID must be a positive integer")
 	}
 	links, err := grafana.NewLinkBuilder(grafana.Config{
 		PublicURL: firstNonEmpty(os.Getenv("GRAFANA_PUBLIC_URL"), "http://127.0.0.1:3300"),
 		TempoUID:  firstNonEmpty(os.Getenv("GRAFANA_TEMPO_UID"), "tempo"), Organization: organization,
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return monitoringapplication.NewQueryService(monitoringapplication.QueryDependencies{
-		Metrics: metrics.MetricReader(prometheusClient), Alerts: metrics.AlertReader(alertmanagerClient),
+	alertReader := metrics.AlertReader(alertmanagerClient)
+	queries, err := monitoringapplication.NewQueryService(monitoringapplication.QueryDependencies{
+		Metrics: metrics.MetricReader(prometheusClient), Alerts: alertReader,
 		Traces: metrics.TraceReader(tempoClient), Logs: metrics.LogReader(lokiClient), Links: links,
 	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return queries, alertReader, nil
+}
+
+func openControlService(alerts monitoringapplication.AlertReader) (*monitoringapplication.ControlService, error) {
+	endpoint := strings.TrimSpace(os.Getenv("MONITOR_CONTROL_ORIGIN"))
+	keyFile := strings.TrimSpace(os.Getenv("MONITOR_CONTROL_VERIFICATION_KEY_FILE"))
+	if endpoint == "" && keyFile == "" {
+		return nil, nil
+	}
+	if endpoint == "" || keyFile == "" {
+		return nil, errors.New("MONITOR_CONTROL_ORIGIN and MONITOR_CONTROL_VERIFICATION_KEY_FILE must be configured together")
+	}
+	target, err := controltarget.NewClient(controltarget.Config{Endpoint: endpoint})
+	if err != nil {
+		return nil, err
+	}
+	key, err := readControlVerificationKey(keyFile)
+	if err != nil {
+		return nil, err
+	}
+	return monitoringapplication.NewControlService(target, alerts, key, nil)
+}
+
+func readControlVerificationKey(path string) ([]byte, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, errors.New("open Monitor control verification key file")
+	}
+	defer file.Close()
+	payload, err := io.ReadAll(io.LimitReader(file, 4097))
+	if err != nil {
+		return nil, errors.New("read Monitor control verification key file")
+	}
+	if len(payload) > 4096 {
+		return nil, errors.New("Monitor control verification key file is too large")
+	}
+	return payload, nil
 }
 
 func firstNonEmpty(values ...string) string {

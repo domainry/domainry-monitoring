@@ -137,6 +137,13 @@ a developer machine. A remotely reachable Monitor must disable that switch and
 configure `IDENTITY_ENDPOINT`, `IDENTITY_WORKSPACE_ID`, `IDENTITY_ISSUER`,
 `IDENTITY_AUDIENCE`, and `IDENTITY_SERVICE_ACCESS_TOKEN`.
 
+Keep the local Compose read-only. A production deployment may enable recovery
+controls only by configuring both `MONITOR_CONTROL_ORIGIN` and
+`MONITOR_CONTROL_VERIFICATION_KEY_FILE`; mount the verification key as a
+private 32..4096 byte secret and point the origin at the authenticated Runtime
+monitoring/ops listener. If either value is missing Monitor fails startup. Do
+not expose controls from `MONITOR_LOCAL_READ_ONLY=true`.
+
 ## Data and retention
 
 - Prometheus raw metrics: 30 days, capped at 10 GB.

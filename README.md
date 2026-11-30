@@ -39,6 +39,7 @@ Identity-protected product endpoints:
 - `GET /api/monitoring/v2/overview`
 - `GET /api/monitoring/v2/services`
 - `GET /api/monitoring/v2/modules`
+- `GET /api/monitoring/v2/controls`
 - `GET /api/monitoring/v2/capacities`
 - `GET /api/monitoring/v2/queues`
 - `GET /api/monitoring/v2/diagnoses`
@@ -47,8 +48,21 @@ Identity-protected product endpoints:
 - `GET /api/monitoring/v2/traces/{traceID}/link`
 - `GET /api/monitoring/v2/logs`
 - `GET /api/monitoring/v2/pipeline`
+- `POST /api/monitoring/v2/controls/{owner}/{control}`
 
 Production startup opens Domainry Identity from `IDENTITY_*` configuration, reconciles the eight `monitoring.*` permissions, publishes `monitoring_viewer` and `monitoring_operator` role templates, and applies authentication, password-change, and exact-permission guards per route. The internal target/service credential is not accepted as a product-user credential.
+
+Recovery execution is disabled unless `MONITOR_CONTROL_ORIGIN` and
+`MONITOR_CONTROL_VERIFICATION_KEY_FILE` are configured together. The origin is
+the authenticated Runtime monitoring/ops origin; the key file must contain a private
+32..4096 byte HMAC key mounted as a secret. Monitor forwards only the
+Identity-verified caller credential, workspace and idempotency key to Runtime.
+It never trusts a browser-supplied workspace header. Runtime/Owner keep
+authority over mutation, data scope, Audit, resource state and queue state;
+Monitor binds the first request to an exact active Alertmanager fingerprint and
+uses a signed 24-hour proof to verify that the same alert later disappears.
+Missing Alertmanager evidence remains `pending/unknown` and is never reported
+as resolved.
 
 `MONITOR_LOCAL_READ_ONLY=true` is reserved for the loopback-only local Compose deployment. It must not be used on a remotely reachable listener.
 

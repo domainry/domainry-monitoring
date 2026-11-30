@@ -149,9 +149,10 @@ type ControlEvidence struct {
 }
 
 type ControlInventory struct {
-	GeneratedAt  time.Time          `json:"generated_at"`
-	Availability SignalAvailability `json:"availability"`
-	Controls     []ControlEvidence  `json:"controls"`
+	GeneratedAt      time.Time          `json:"generated_at"`
+	Availability     SignalAvailability `json:"availability"`
+	ExecutionEnabled bool               `json:"execution_enabled"`
+	Controls         []ControlEvidence  `json:"controls"`
 }
 
 type PipelineSnapshot struct {
