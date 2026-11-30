@@ -2,16 +2,16 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react
 import {
   Activity, AlertTriangle, ArrowUpRight, BellRing, Boxes, CheckCircle2, ChevronRight,
   CircleGauge, DatabaseZap, ExternalLink, Gauge, GitBranch, HardDrive, LayoutDashboard,
-  Menu, Network, RefreshCw, Search, ServerCog, ShieldAlert, TimerReset, Wrench, X,
+  Columns3, FlaskConical, Menu, Network, RefreshCw, Search, ServerCog, ShieldAlert, ThumbsDown, ThumbsUp, TimerReset, Wrench, X,
 } from "lucide-react"
-import { acknowledgeIncident, addIncidentNote, cancelMaintenanceWindow, createMaintenanceWindow, executeControl, MonitorAPIError, readAlerts, readCapacity, readCapacityReport, readControls, readOverview, readPipeline, readQueues, readServices, readTraceLink, searchTraces } from "./api"
+import { acknowledgeIncident, addIncidentNote, addTraceFeedback, cancelMaintenanceWindow, compareTraces, createEvaluationCase, createMaintenanceWindow, executeControl, MonitorAPIError, readAlerts, readCapacity, readCapacityReport, readControls, readExecutionTimeline, readOverview, readPipeline, readQueues, readServices, readTraceCuration, readTraceLink, searchTraces } from "./api"
 import {
   availabilityLabel, formatBytes, formatDateTime, formatDuration, formatNumber, formatSeconds,
   severityLabel, toneForStatus, traceStatusLabel,
 } from "./format"
 import type {
   AlertCenter, AlertView, CapacityDailyItem, CapacityDailyReport, CapacityEvidence, ControlEvidence, ControlInventory, Diagnosis, IncidentIdentity, OwnerInventory, Overview, PipelineSignal, PipelineSnapshot, QueueEvidence, QueueSnapshot,
-  RecoveryControlInput, RecoveryControlReceipt, TraceFilters, TraceSearchResult, TraceSummary,
+  ExecutionTimeline, RecoveryControlInput, RecoveryControlReceipt, TraceComparison, TraceCurationSnapshot, TraceFilters, TraceSearchResult, TraceSummary,
 } from "./types"
 import { useResource, type ResourceState } from "./use-resource"
 
@@ -592,8 +592,44 @@ function initialTraceFilters(): TraceFilters {
 function TracesPage() {
   const [draft, setDraft] = useState<TraceFilters>(initialTraceFilters)
   const [filters, setFilters] = useState<TraceFilters>(initialTraceFilters)
+  const [selected, setSelected] = useState<string[]>([])
+  const [comparison, setComparison] = useState<TraceComparison>()
+  const [timeline, setTimeline] = useState<ExecutionTimeline>()
+  const [working, setWorking] = useState("")
+  const [failure, setFailure] = useState("")
+  const [note, setNote] = useState("")
   const loader = useCallback((signal: AbortSignal) => searchTraces(filters, signal), [filters])
   const { state, reload } = useResource(loader, [filters])
+  const curationLoader = useCallback((signal: AbortSignal) => readTraceCuration(signal), [])
+  const curation = useResource(curationLoader, [])
+  const selectedTrace = state.value?.traces.find((trace) => trace.trace_id === selected[0])
+  function toggle(traceID: string) {
+    setComparison(undefined)
+    setSelected((current) => current.includes(traceID) ? current.filter((item) => item !== traceID) : [...current.slice(-1), traceID])
+  }
+  async function runComparison() {
+    if (selected.length !== 2) return
+    setWorking("compare"); setFailure("")
+    try { setComparison(await compareTraces(selected[0], selected[1])) }
+    catch (error) { setFailure(error instanceof MonitorAPIError ? error.code : "monitoring.trace_compare_unavailable") }
+    finally { setWorking("") }
+  }
+  async function openTimeline(trace: TraceSummary) {
+    setWorking(`timeline:${trace.trace_id}`); setFailure("")
+    try { setTimeline(await readExecutionTimeline(filters, trace)) }
+    catch (error) { setFailure(error instanceof MonitorAPIError ? error.code : "monitoring.execution_unavailable") }
+    finally { setWorking("") }
+  }
+  async function curate(kind: "positive" | "negative" | "case") {
+    if (!selectedTrace) return
+    setWorking(kind); setFailure("")
+    try {
+      if (kind === "case") await createEvaluationCase(selectedTrace.trace_id, note.trim() || "Failed execution requires regression coverage", operatorKey())
+      else await addTraceFeedback(selectedTrace.trace_id, kind, note.trim(), operatorKey())
+      setNote(""); curation.reload()
+    } catch (error) { setFailure(error instanceof MonitorAPIError ? error.code : "monitoring.operator_state_unavailable") }
+    finally { setWorking("") }
+  }
   return <div className="trace-page">
     <section className="trace-callout"><GitBranch /><div><strong>LangSmith 式执行列表，Grafana Tempo 查看完整链路</strong><p>这里默认只列业务 HTTP 与 Owner execution，排除 metrics、健康检查和无 Owner 的轮询噪声；Span 树、瀑布、属性、service graph、exemplar 和 trace-to-logs 继续复用 Grafana。</p></div><a className="secondary-button" href="http://127.0.0.1:3300/explore" target="_blank" rel="noreferrer">打开 Grafana Explore <ExternalLink /></a></section>
     <form className="trace-filter surface" onSubmit={(event) => { event.preventDefault(); setFilters({ ...draft }) }}>
@@ -604,19 +640,23 @@ function TracesPage() {
       <label><span>最小耗时</span><input inputMode="numeric" value={draft.min_duration_ms} onChange={(event) => setDraft({ ...draft, min_duration_ms: event.target.value })} placeholder="例如 500 ms" /></label>
       <button className="primary-button" type="submit"><Search />查询证据</button>
     </form>
-    <StateSurface state={state} title="Trace 摘要" onRetry={reload}>{(value) => <TraceResults value={value} onReload={reload} />}</StateSurface>
+    {failure ? <div className="inline-warning" role="alert"><AlertTriangle /><span><strong>Trace 操作失败</strong><small>{failure}</small></span></div> : null}
+    <StateSurface state={state} title="Trace 摘要" onRetry={reload}>{(value) => <TraceResults value={value} onReload={reload} selected={selected} onToggle={toggle} onTimeline={openTimeline} working={working} onCompare={runComparison} />}</StateSurface>
+    {comparison ? <TraceComparisonPanel value={comparison} /> : null}
+    {timeline ? <ExecutionTimelinePanel value={timeline} /> : null}
+    <StateSurface state={curation.state} title="Trace 反馈" onRetry={curation.reload}>{(value) => <TraceCurationPanel value={value} selected={selectedTrace} note={note} onNote={setNote} onCurate={curate} working={working} />}</StateSurface>
   </div>
 }
 
-function TraceResults({ value, onReload }: { value: TraceSearchResult; onReload: () => void }) {
-  return <section className="surface trace-results"><SectionHeader kicker="TEMPO" title={`${value.traces.length} 条业务执行`} action={<span className="query-cost">扫描 {value.inspected_traces_known ? formatNumber(value.inspected_traces) : "未知"} traces · {formatBytes(value.inspected_bytes)}</span>} />{value.traces.length === 0 ? <EmptyState title="当前范围没有匹配的业务执行" description="扩大时间范围或减少筛选；Trace 搜索有界且不会把空结果解释为系统健康。" action={<button className="secondary-button" onClick={onReload}>重新查询</button>} /> : <TraceRows traces={value.traces} expanded />}</section>
+function TraceResults({ value, onReload, selected, onToggle, onTimeline, working, onCompare }: { value: TraceSearchResult; onReload: () => void; selected: string[]; onToggle: (id: string) => void; onTimeline: (trace: TraceSummary) => void; working: string; onCompare: () => void }) {
+  return <section className="surface trace-results"><SectionHeader kicker="TEMPO" title={`${value.traces.length} 条业务执行`} action={<div className="trace-result-actions"><span className="query-cost">扫描 {value.inspected_traces_known ? formatNumber(value.inspected_traces) : "未知"} traces · {formatBytes(value.inspected_bytes)}</span><button className="secondary-button" disabled={selected.length !== 2 || working === "compare"} onClick={onCompare}><Columns3 />{working === "compare" ? "对比中…" : `对比 ${selected.length}/2`}</button></div>} />{value.traces.length === 0 ? <EmptyState title="当前范围没有匹配的业务执行" description="扩大时间范围或减少筛选；Trace 搜索有界且不会把空结果解释为系统健康。" action={<button className="secondary-button" onClick={onReload}>重新查询</button>} /> : <TraceRows traces={value.traces} expanded selected={selected} onToggle={onToggle} onTimeline={onTimeline} working={working} />}</section>
 }
 
-function TraceRows({ traces, expanded = false }: { traces: TraceSummary[]; expanded?: boolean }) {
-  return <div className={`trace-rows ${expanded ? "is-expanded" : ""}`}>{traces.map((trace) => <TraceRow key={trace.trace_id} trace={trace} />)}</div>
+function TraceRows({ traces, expanded = false, selected = [], onToggle, onTimeline, working = "" }: { traces: TraceSummary[]; expanded?: boolean; selected?: string[]; onToggle?: (id: string) => void; onTimeline?: (trace: TraceSummary) => void; working?: string }) {
+  return <div className={`trace-rows ${expanded ? "is-expanded" : ""}`}>{traces.map((trace) => <TraceRow key={trace.trace_id} trace={trace} selected={selected.includes(trace.trace_id)} onToggle={onToggle} onTimeline={onTimeline} working={working} />)}</div>
 }
 
-function TraceRow({ trace }: { trace: TraceSummary }) {
+function TraceRow({ trace, selected = false, onToggle, onTimeline, working = "" }: { trace: TraceSummary; selected?: boolean; onToggle?: (id: string) => void; onTimeline?: (trace: TraceSummary) => void; working?: string }) {
   const [opening, setOpening] = useState(false)
   async function openTrace() {
     setOpening(true)
@@ -627,9 +667,39 @@ function TraceRow({ trace }: { trace: TraceSummary }) {
       setOpening(false)
     }
   }
-  return <div className="trace-row">
-    <span><StatusPill tone={toneForStatus(trace.status)}>{traceStatusLabel[trace.status]}</StatusPill></span><span className="trace-operation"><strong>{trace.root_name || "unnamed operation"}</strong><small>{trace.root_service || "unknown service"}{trace.owner ? ` · ${trace.owner}` : ""}{trace.owner_execution_id ? ` · ${trace.owner_execution_id}` : ""}</small></span><code>{trace.trace_id.slice(0, 12)}</code><span className="mono-data">{formatDuration(trace.duration_known ? trace.duration_ms : undefined)}</span><time>{formatDateTime(trace.started_at)}</time><span className="trace-actions">{trace.owner ? <MonitorLink route="services" filters={{ owner: trace.owner }}>Owner</MonitorLink> : null}<button className="trace-open" onClick={() => void openTrace()} disabled={opening} aria-label="在 Grafana 打开 Trace"><ExternalLink /></button></span>
+  const canAggregate = !!trace.thread_id || (!!trace.owner && !!trace.owner_execution_id)
+  return <div className={`trace-row ${selected ? "is-selected" : ""}`}>
+    <span className="trace-select">{onToggle ? <input type="checkbox" checked={selected} onChange={() => onToggle(trace.trace_id)} aria-label={`选择 Trace ${trace.trace_id}`} /> : null}<StatusPill tone={toneForStatus(trace.status)}>{traceStatusLabel[trace.status]}</StatusPill></span><span className="trace-operation"><strong>{trace.root_name || "unnamed operation"}</strong><small>{trace.root_service || "unknown service"}{trace.owner ? ` · ${trace.owner}` : ""}{trace.owner_execution_id ? ` · ${trace.owner_execution_id}` : ""}{trace.thread_id ? ` · thread ${trace.thread_id.slice(0, 16)}` : ""}</small></span><code>{trace.trace_id.slice(0, 12)}</code><span className="mono-data">{formatDuration(trace.duration_known ? trace.duration_ms : undefined)}</span><time>{formatDateTime(trace.started_at)}</time><span className="trace-actions">{canAggregate && onTimeline ? <button className="trace-text-action" onClick={() => onTimeline(trace)} disabled={working === `timeline:${trace.trace_id}`}>{trace.thread_id ? "Thread" : "Execution"}</button> : null}{trace.owner ? <MonitorLink route="services" filters={{ owner: trace.owner }}>Owner</MonitorLink> : null}<button className="trace-open" onClick={() => void openTrace()} disabled={opening} aria-label="在 Grafana 打开 Trace"><ExternalLink /></button></span>
   </div>
+}
+
+function metricValue(value: number | undefined, kind: "duration" | "cost" | "number" = "number") {
+  if (value === undefined) return "未知"
+  if (kind === "duration") return formatDuration(value)
+  if (kind === "cost") return `$${value.toFixed(6)}`
+  return formatNumber(value)
+}
+
+function TraceComparisonPanel({ value }: { value: TraceComparison }) {
+  const rows: Array<[string, number | undefined, number | undefined, "duration" | "cost" | "number"]> = [
+    ["耗时", value.left.duration_ms, value.right.duration_ms, "duration"], ["Span", value.left.span_count, value.right.span_count, "number"],
+    ["模型调用", value.left.model_call_count, value.right.model_call_count, "number"], ["工具调用", value.left.tool_call_count, value.right.tool_call_count, "number"],
+    ["Token", value.left.total_tokens, value.right.total_tokens, "number"], ["Cost", value.left.cost_usd, value.right.cost_usd, "cost"],
+    ["首 Token", value.left.first_token_ms_avg, value.right.first_token_ms_avg, "duration"],
+  ]
+  return <section className="surface trace-comparison"><SectionHeader kicker="COMPARE" title="两次执行差异" action={<span className="query-cost">右侧减左侧 · 缺失数据不补 0</span>} /><div className="comparison-head"><code>{value.left.trace_id.slice(0, 12)}</code><span>指标</span><code>{value.right.trace_id.slice(0, 12)}</code></div>{rows.map(([label, left, right, kind]) => <div className="comparison-row" key={label}><strong>{metricValue(left, kind)}</strong><span>{label}</span><strong>{metricValue(right, kind)}</strong></div>)}<div className="sequence-compare"><div><span>左 · Tool sequence</span><p>{value.left.tool_sequence.join(" → ") || "未知"}</p></div><div><span>右 · Tool sequence</span><p>{value.right.tool_sequence.join(" → ") || "未知"}</p></div></div></section>
+}
+
+function ExecutionTimelinePanel({ value }: { value: ExecutionTimeline }) {
+  return <section className="surface execution-timeline"><SectionHeader kicker={value.aggregation_kind === "thread" ? "THREAD" : "OWNER EXECUTION"} title={`${value.trace_count} 次运行 · ${value.error_count} 次失败`} action={<code>{value.aggregation_key}</code>} /><div className="timeline-metrics"><div><span>总耗时</span><strong>{metricValue(value.total_duration_ms, "duration")}</strong></div><div><span>Token</span><strong>{metricValue(value.total_tokens)}</strong></div><div><span>Cost</span><strong>{metricValue(value.cost_usd, "cost")}</strong></div></div><TraceRows traces={value.traces} expanded /></section>
+}
+
+function TraceCurationPanel({ value, selected, note, onNote, onCurate, working }: { value: TraceCurationSnapshot; selected?: TraceSummary; note: string; onNote: (value: string) => void; onCurate: (kind: "positive" | "negative" | "case") => void; working: string }) {
+  return <section className="surface trace-curation"><SectionHeader kicker="ONLINE QUALITY" title="反馈、Evaluation case 与质量趋势" action={<span className={`readonly-badge ${value.management_enabled ? "is-enabled" : ""}`}>{value.management_enabled ? "MANAGEMENT ENABLED" : "READ ONLY"}</span>} />
+    {value.quality_trend.length ? <div className="quality-trend">{value.quality_trend.map((point) => <div key={point.date}><span>{point.date.slice(5)}</span><div><i style={{ width: `${point.score * 100}%` }} /></div><strong>{(point.score * 100).toFixed(0)}%</strong><small>{point.total} feedback</small></div>)}</div> : <div className="quality-empty">还没有反馈样本；缺失日期不会补成 0。</div>}
+    {value.management_enabled ? <div className="curation-composer"><div><strong>{selected ? `已选择 ${selected.trace_id.slice(0, 12)}` : "先在上方选择一个 Trace"}</strong><small>{selected ? `${selected.owner || "unknown owner"} · ${traceStatusLabel[selected.status]}` : "一次最多选择两个；反馈作用于第一个"}</small></div><input value={note} onChange={(event) => onNote(event.target.value)} maxLength={2048} placeholder="反馈说明或 Evaluation case 原因" /><button disabled={!selected || !!working} onClick={() => onCurate("positive")}><ThumbsUp />正向</button><button disabled={!selected || !!working} onClick={() => onCurate("negative")}><ThumbsDown />负向</button><button disabled={!selected || selected.status !== "error" || !!working} onClick={() => onCurate("case")}><FlaskConical />转为 Case</button></div> : <div className="quality-empty">本地只读模式不会写入反馈或 Evaluation case。</div>}
+    <div className="curation-ledger"><div><strong>{value.feedback.length}</strong><span>反馈</span></div><div><strong>{value.evaluation_cases.length}</strong><span>Evaluation cases</span></div><div><strong>{value.feedback.filter((item) => item.rating === "negative").length}</strong><span>负向样本</span></div></div>
+  </section>
 }
 
 function PipelinePage({ state, reload }: { state: ResourceState<PipelineSnapshot>; reload: () => void }) {

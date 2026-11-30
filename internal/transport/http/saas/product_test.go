@@ -102,6 +102,10 @@ func (reader productTraceReader) Search(_ context.Context, search monitoring.Tra
 	}}}, nil
 }
 
+func (reader productTraceReader) Trace(_ context.Context, traceID string, _, _ time.Time) (monitoring.ExecutionTrace, error) {
+	return monitoring.ExecutionTrace{TraceID: traceID, StartedAt: reader.at, EndedAt: reader.at.Add(time.Second), DurationMillis: 1000, Status: monitoring.TraceStatusOK, Spans: []monitoring.ExecutionSpan{{SpanID: "0123456789abcdef", Service: "domainry-runtime", StartedAt: reader.at, DurationMillis: 1000, Attributes: map[string]any{"domainry.owner": "runtime", "domainry.execution_id": "execution-1"}}}}, nil
+}
+
 type productLogReader struct{}
 
 func (productLogReader) TraceLogs(_ context.Context, _ string, start, _ time.Time, _ int) ([]monitoring.TraceLog, error) {
@@ -307,6 +311,9 @@ func TestProductRoutesDeclareExactPermissions(t *testing.T) {
 		{path: "/api/monitoring/v2/diagnoses", permission: monitoring.PermissionOverviewRead},
 		{path: "/api/monitoring/v2/alerts", permission: monitoring.PermissionAlertRead},
 		{path: "/api/monitoring/v2/traces?" + window, permission: monitoring.PermissionTraceRead},
+		{path: "/api/monitoring/v2/traces/compare?left=0123456789abcdef0123456789abcdef&right=abcdef0123456789abcdef0123456789", permission: monitoring.PermissionTraceRead},
+		{path: "/api/monitoring/v2/executions?" + window + "&owner=runtime&execution_id=execution-1", permission: monitoring.PermissionTraceRead},
+		{path: "/api/monitoring/v2/trace-curation", permission: monitoring.PermissionTraceRead},
 		{path: "/api/monitoring/v2/traces/0123456789abcdef0123456789abcdef/link", permission: monitoring.PermissionTraceRead},
 		{path: "/api/monitoring/v2/logs?trace_id=0123456789abcdef0123456789abcdef&" + window, permission: monitoring.PermissionLogRead},
 		{path: "/api/monitoring/v2/pipeline", permission: monitoring.PermissionPipelineRead},

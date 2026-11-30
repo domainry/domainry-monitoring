@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	monitoringapplication "github.com/domainry/domainry-monitoring/internal/application/monitoring"
 )
@@ -23,6 +24,16 @@ func (maintenanceSilencerStub) Ensure(context.Context, monitoringapplication.Mai
 }
 
 func (maintenanceSilencerStub) Delete(context.Context, string) error { return nil }
+
+type operatorTraceReaderStub struct{}
+
+func (operatorTraceReaderStub) Search(context.Context, monitoringapplication.TraceSearch) (monitoringapplication.TraceSearchResult, error) {
+	return monitoringapplication.TraceSearchResult{}, nil
+}
+
+func (operatorTraceReaderStub) Trace(context.Context, string, time.Time, time.Time) (monitoringapplication.ExecutionTrace, error) {
+	return monitoringapplication.ExecutionTrace{}, nil
+}
 
 func TestOpenControlServiceRequiresPairedEndpointAndVerificationKey(t *testing.T) {
 	t.Setenv("MONITOR_CONTROL_ORIGIN", "http://127.0.0.1:8080")
@@ -55,18 +66,18 @@ func TestReadControlVerificationKeyBoundsInputWithoutLeakingSecret(t *testing.T)
 
 func TestOpenOperatorServiceRequiresOneAbsoluteSQLitePath(t *testing.T) {
 	t.Setenv("MONITOR_DATABASE_PATH", "")
-	if _, _, err := openOperatorService(t.Context(), controlAlertReaderStub{}, maintenanceSilencerStub{}); err == nil {
+	if _, _, _, err := openOperatorServices(t.Context(), controlAlertReaderStub{}, maintenanceSilencerStub{}, operatorTraceReaderStub{}); err == nil {
 		t.Fatal("missing database path accepted")
 	}
 	databasePath := filepath.Join(t.TempDir(), "monitor.db")
 	t.Setenv("MONITOR_DATABASE_PATH", databasePath)
-	service, database, err := openOperatorService(t.Context(), controlAlertReaderStub{}, maintenanceSilencerStub{})
-	if err != nil || service == nil || database == nil {
-		t.Fatalf("service=%v database=%v err=%v", service, database, err)
+	service, curation, database, err := openOperatorServices(t.Context(), controlAlertReaderStub{}, maintenanceSilencerStub{}, operatorTraceReaderStub{})
+	if err != nil || service == nil || curation == nil || database == nil {
+		t.Fatalf("service=%v curation=%v database=%v err=%v", service, curation, database, err)
 	}
 	defer database.Close()
 	var count int
-	if err = database.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type='table' AND name LIKE '_monitor_%'`).Scan(&count); err != nil || count != 3 {
+	if err = database.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type='table' AND name LIKE '_monitor_%'`).Scan(&count); err != nil || count != 5 {
 		t.Fatalf("table count=%d err=%v", count, err)
 	}
 	info, err := os.Stat(databasePath)

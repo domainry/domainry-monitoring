@@ -294,11 +294,102 @@ export interface TraceSummary {
   owner?: string
   module?: string
   owner_execution_id?: string
+  thread_id?: string
   started_at: string
   duration_ms: number
   duration_known: boolean
   status: TraceStatus
   grafana_url?: string
+}
+
+export interface TraceAnalysis {
+  trace_id: string
+  owner?: string
+  owner_execution_id?: string
+  thread_id?: string
+  status: TraceStatus
+  duration_ms: number
+  span_count: number
+  service_count: number
+  model_call_count: number
+  tool_call_count: number
+  input_tokens?: number
+  output_tokens?: number
+  total_tokens?: number
+  cost_usd?: number
+  first_token_ms_avg?: number
+  tool_sequence: string[]
+  operation_sequence: string[]
+}
+
+export interface TraceComparison {
+  generated_at: string
+  left: TraceAnalysis
+  right: TraceAnalysis
+  delta_right_minus_left: {
+    duration_ms?: number
+    span_count: number
+    model_call_count: number
+    tool_call_count: number
+    input_tokens?: number
+    output_tokens?: number
+    total_tokens?: number
+    cost_usd?: number
+    first_token_ms_avg?: number
+  }
+}
+
+export interface ExecutionTimeline {
+  generated_at: string
+  aggregation_kind: "thread" | "owner_execution"
+  aggregation_key: string
+  owner?: string
+  thread_id?: string
+  availability: Availability
+  trace_count: number
+  error_count: number
+  total_duration_ms?: number
+  input_tokens?: number
+  output_tokens?: number
+  total_tokens?: number
+  cost_usd?: number
+  analyses: TraceAnalysis[]
+  traces: TraceSummary[]
+}
+
+export interface TraceReference {
+  trace_id: string
+  owner?: string
+  owner_execution_id?: string
+  thread_id?: string
+  status: TraceStatus
+  started_at: string
+}
+
+export interface TraceFeedback {
+  id: string
+  trace: TraceReference
+  rating: "positive" | "negative"
+  note?: string
+  created_by: string
+  created_at: string
+}
+
+export interface EvaluationCase {
+  id: string
+  trace: TraceReference
+  status: "open"
+  reason: string
+  created_by: string
+  created_at: string
+}
+
+export interface TraceCurationSnapshot {
+  generated_at: string
+  management_enabled: boolean
+  feedback: TraceFeedback[]
+  evaluation_cases: EvaluationCase[]
+  quality_trend: Array<{ date: string; positive: number; negative: number; total: number; score: number }>
 }
 
 export interface TraceSearchResult {

@@ -101,11 +101,14 @@ func (client *Client) Search(ctx context.Context, search monitoring.TraceSearch)
 		if !traceIDPattern.MatchString(strings.ToLower(trace.TraceID)) || startedNano <= 0 || (trace.DurationMillis != nil && *trace.DurationMillis < 0) {
 			continue
 		}
-		owner, module, executionID := searchMetadata(trace)
+		owner, module, executionID, threadID := searchMetadata(trace)
 		summary := monitoring.TraceSummary{
 			TraceID: strings.ToLower(trace.TraceID), RootService: boundedText(trace.RootServiceName, 128), RootName: boundedText(trace.RootTraceName, 256),
-			Owner: owner, Module: module, OwnerExecutionID: executionID,
+			Owner: owner, Module: module, OwnerExecutionID: executionID, ThreadID: threadID,
 			StartedAt: time.Unix(0, startedNano).UTC(), Status: searchStatus(trace),
+		}
+		if search.Status == monitoring.TraceStatusOK || search.Status == monitoring.TraceStatusError {
+			summary.Status = search.Status
 		}
 		if trace.DurationMillis != nil {
 			summary.DurationMillis = *trace.DurationMillis
@@ -117,7 +120,7 @@ func (client *Client) Search(ctx context.Context, search monitoring.TraceSearch)
 	return result, nil
 }
 
-func searchMetadata(trace searchTrace) (owner, module, executionID string) {
+func searchMetadata(trace searchTrace) (owner, module, executionID, threadID string) {
 	for _, spanSet := range trace.SpanSets {
 		for _, span := range spanSet.Spans {
 			attributes := allowedAttributes(span.Attributes)
@@ -130,9 +133,12 @@ func searchMetadata(trace searchTrace) (owner, module, executionID string) {
 			if executionID == "" {
 				executionID = boundedText(stringValue(attributes["domainry.execution_id"]), 128)
 			}
+			if threadID == "" {
+				threadID = boundedText(stringValue(attributes["domainry.thread_id"]), 128)
+			}
 		}
 	}
-	return owner, module, executionID
+	return owner, module, executionID, threadID
 }
 
 func (client *Client) Trace(ctx context.Context, traceID string, start, end time.Time) (monitoring.ExecutionTrace, error) {
@@ -177,6 +183,7 @@ func compileSearch(search monitoring.TraceSearch) (string, error) {
 		{field: "span.domainry.module", value: search.Module},
 		{field: "span.domainry.span.kind", value: search.SpanKind},
 		{field: "span.domainry.execution_id", value: search.ExecutionID},
+		{field: "span.domainry.thread_id", value: search.ThreadID},
 		{field: "span.gen_ai.request.model", value: search.Model},
 		{field: "span.domainry.tool.name", value: search.Tool},
 	} {
@@ -207,7 +214,7 @@ func compileSearch(search monitoring.TraceSearch) (string, error) {
 	if search.MaximumDuration > 0 {
 		conditions = append(conditions, "trace:duration <= "+durationLiteral(search.MaximumDuration))
 	}
-	return "{ " + strings.Join(conditions, " && ") + " } with (most_recent = true)", nil
+	return "{ " + strings.Join(conditions, " && ") + " } | select(span.domainry.owner, span.domainry.module, span.domainry.execution_id, span.domainry.thread_id) with (most_recent = true)", nil
 }
 
 func durationLiteral(value time.Duration) string {

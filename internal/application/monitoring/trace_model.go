@@ -26,6 +26,7 @@ type TraceSearch struct {
 	Status          TraceStatus
 	SpanKind        string
 	ExecutionID     string
+	ThreadID        string
 	Model           string
 	Tool            string
 	MinimumDuration time.Duration
@@ -39,11 +40,69 @@ type TraceSummary struct {
 	Owner            string      `json:"owner,omitempty"`
 	Module           string      `json:"module,omitempty"`
 	OwnerExecutionID string      `json:"owner_execution_id,omitempty"`
+	ThreadID         string      `json:"thread_id,omitempty"`
 	StartedAt        time.Time   `json:"started_at"`
 	DurationMillis   float64     `json:"duration_ms"`
 	DurationKnown    bool        `json:"duration_known"`
 	Status           TraceStatus `json:"status"`
 	GrafanaURL       string      `json:"grafana_url,omitempty"`
+}
+
+type TraceAnalysis struct {
+	TraceID             string      `json:"trace_id"`
+	Owner               string      `json:"owner,omitempty"`
+	OwnerExecutionID    string      `json:"owner_execution_id,omitempty"`
+	ThreadID            string      `json:"thread_id,omitempty"`
+	Status              TraceStatus `json:"status"`
+	DurationMillis      float64     `json:"duration_ms"`
+	SpanCount           int         `json:"span_count"`
+	ServiceCount        int         `json:"service_count"`
+	ModelCallCount      int         `json:"model_call_count"`
+	ToolCallCount       int         `json:"tool_call_count"`
+	InputTokens         *int64      `json:"input_tokens,omitempty"`
+	OutputTokens        *int64      `json:"output_tokens,omitempty"`
+	TotalTokens         *int64      `json:"total_tokens,omitempty"`
+	CostUSD             *float64    `json:"cost_usd,omitempty"`
+	FirstTokenMillisAvg *float64    `json:"first_token_ms_avg,omitempty"`
+	ToolSequence        []string    `json:"tool_sequence"`
+	OperationSequence   []string    `json:"operation_sequence"`
+}
+
+type TraceComparisonDelta struct {
+	DurationMillis *float64 `json:"duration_ms,omitempty"`
+	SpanCount      int      `json:"span_count"`
+	ModelCallCount int      `json:"model_call_count"`
+	ToolCallCount  int      `json:"tool_call_count"`
+	InputTokens    *int64   `json:"input_tokens,omitempty"`
+	OutputTokens   *int64   `json:"output_tokens,omitempty"`
+	TotalTokens    *int64   `json:"total_tokens,omitempty"`
+	CostUSD        *float64 `json:"cost_usd,omitempty"`
+	FirstTokenMS   *float64 `json:"first_token_ms_avg,omitempty"`
+}
+
+type TraceComparison struct {
+	GeneratedAt time.Time            `json:"generated_at"`
+	Left        TraceAnalysis        `json:"left"`
+	Right       TraceAnalysis        `json:"right"`
+	Delta       TraceComparisonDelta `json:"delta_right_minus_left"`
+}
+
+type ExecutionTimeline struct {
+	GeneratedAt         time.Time          `json:"generated_at"`
+	AggregationKind     string             `json:"aggregation_kind"`
+	AggregationKey      string             `json:"aggregation_key"`
+	Owner               string             `json:"owner,omitempty"`
+	ThreadID            string             `json:"thread_id,omitempty"`
+	Availability        SignalAvailability `json:"availability"`
+	TraceCount          int                `json:"trace_count"`
+	ErrorCount          int                `json:"error_count"`
+	TotalDurationMillis *float64           `json:"total_duration_ms,omitempty"`
+	InputTokens         *int64             `json:"input_tokens,omitempty"`
+	OutputTokens        *int64             `json:"output_tokens,omitempty"`
+	TotalTokens         *int64             `json:"total_tokens,omitempty"`
+	CostUSD             *float64           `json:"cost_usd,omitempty"`
+	Analyses            []TraceAnalysis    `json:"analyses"`
+	Traces              []TraceSummary     `json:"traces"`
 }
 
 type TraceSearchResult struct {

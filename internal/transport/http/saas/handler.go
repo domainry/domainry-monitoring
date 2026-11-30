@@ -19,7 +19,10 @@ import (
 	monitoringapplication "github.com/domainry/domainry-monitoring/internal/application/monitoring"
 )
 
-var stableTraceFilter = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$`)
+var (
+	stableTraceFilter = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$`)
+	stableTraceID     = regexp.MustCompile(`^[0-9a-fA-F]{32}$`)
+)
 
 const productMutationMaxBytes = 32 << 10
 
@@ -32,6 +35,7 @@ type Options struct {
 	Queries                  *monitoringapplication.QueryService
 	Controls                 *monitoringapplication.ControlService
 	Operators                *monitoringapplication.OperatorService
+	TraceCuration            *monitoringapplication.TraceCurationService
 	WebRoot                  string
 	AllowUnauthenticatedRead bool
 	ProductGuard             ProductGuard
@@ -40,6 +44,7 @@ type Handler struct {
 	queries                  *monitoringapplication.QueryService
 	controlService           *monitoringapplication.ControlService
 	operatorService          *monitoringapplication.OperatorService
+	traceCurationService     *monitoringapplication.TraceCurationService
 	webRoot                  string
 	allowUnauthenticatedRead bool
 	productGuard             ProductGuard
@@ -48,7 +53,7 @@ type Handler struct {
 
 func New(options Options) (*Handler, error) {
 	handler := &Handler{
-		queries: options.Queries, controlService: options.Controls, operatorService: options.Operators, webRoot: strings.TrimSpace(options.WebRoot),
+		queries: options.Queries, controlService: options.Controls, operatorService: options.Operators, traceCurationService: options.TraceCuration, webRoot: strings.TrimSpace(options.WebRoot),
 		allowUnauthenticatedRead: options.AllowUnauthenticatedRead, productGuard: options.ProductGuard, mux: stdhttp.NewServeMux(),
 	}
 	if handler.queries != nil && !handler.allowUnauthenticatedRead && handler.productGuard == nil {
@@ -59,6 +64,9 @@ func New(options Options) (*Handler, error) {
 	}
 	if handler.operatorService != nil && (handler.allowUnauthenticatedRead || handler.productGuard == nil) {
 		return nil, errors.New("monitoring operator state requires the authenticated product boundary")
+	}
+	if handler.traceCurationService != nil && (handler.allowUnauthenticatedRead || handler.productGuard == nil) {
+		return nil, errors.New("monitoring trace curation requires the authenticated product boundary")
 	}
 	if handler.webRoot != "" {
 		info, err := os.Stat(handler.webRoot)
@@ -92,6 +100,9 @@ func (s *Handler) register() {
 		s.mux.Handle("GET /api/monitoring/v2/diagnoses", s.productRead(monitoringapplication.PermissionOverviewRead, stdhttp.HandlerFunc(s.diagnoses)))
 		s.mux.Handle("GET /api/monitoring/v2/alerts", s.productRead(monitoringapplication.PermissionAlertRead, stdhttp.HandlerFunc(s.alerts)))
 		s.mux.Handle("GET /api/monitoring/v2/traces", s.productRead(monitoringapplication.PermissionTraceRead, stdhttp.HandlerFunc(s.traces)))
+		s.mux.Handle("GET /api/monitoring/v2/traces/compare", s.productRead(monitoringapplication.PermissionTraceRead, stdhttp.HandlerFunc(s.compareTraces)))
+		s.mux.Handle("GET /api/monitoring/v2/executions", s.productRead(monitoringapplication.PermissionTraceRead, stdhttp.HandlerFunc(s.executionTimeline)))
+		s.mux.Handle("GET /api/monitoring/v2/trace-curation", s.productRead(monitoringapplication.PermissionTraceRead, stdhttp.HandlerFunc(s.traceCuration)))
 		s.mux.Handle("GET /api/monitoring/v2/traces/{traceID}/link", s.productRead(monitoringapplication.PermissionTraceRead, stdhttp.HandlerFunc(s.traceLink)))
 		s.mux.Handle("GET /api/monitoring/v2/logs", s.productRead(monitoringapplication.PermissionLogRead, stdhttp.HandlerFunc(s.logs)))
 		s.mux.Handle("GET /api/monitoring/v2/pipeline", s.productRead(monitoringapplication.PermissionPipelineRead, stdhttp.HandlerFunc(s.pipeline)))
@@ -104,6 +115,10 @@ func (s *Handler) register() {
 		s.mux.Handle("POST /api/monitoring/v2/incidents/notes", s.productWrite(monitoringapplication.PermissionAlertManage, stdhttp.HandlerFunc(s.addIncidentNote)))
 		s.mux.Handle("POST /api/monitoring/v2/maintenance-windows", s.productWrite(monitoringapplication.PermissionAlertManage, stdhttp.HandlerFunc(s.createMaintenance)))
 		s.mux.Handle("DELETE /api/monitoring/v2/maintenance-windows/{id}", s.productWrite(monitoringapplication.PermissionAlertManage, stdhttp.HandlerFunc(s.cancelMaintenance)))
+	}
+	if s.traceCurationService != nil {
+		s.mux.Handle("POST /api/monitoring/v2/trace-feedback", s.productWrite(monitoringapplication.PermissionTraceFeedbackManage, stdhttp.HandlerFunc(s.addTraceFeedback)))
+		s.mux.Handle("POST /api/monitoring/v2/evaluation-cases", s.productWrite(monitoringapplication.PermissionEvaluationCaseManage, stdhttp.HandlerFunc(s.createEvaluationCase)))
 	}
 	if s.webRoot != "" {
 		s.mux.Handle("GET /", s.web())
@@ -271,6 +286,17 @@ type maintenanceInput struct {
 	Reference string                                 `json:"reference,omitempty"`
 }
 
+type traceFeedbackInput struct {
+	TraceID string `json:"trace_id"`
+	Rating  string `json:"rating"`
+	Note    string `json:"note,omitempty"`
+}
+
+type evaluationCaseInput struct {
+	TraceID string `json:"trace_id"`
+	Reason  string `json:"reason"`
+}
+
 func (s *Handler) acknowledgeIncident(w stdhttp.ResponseWriter, r *stdhttp.Request) {
 	var input incidentAcknowledgementInput
 	if !decodeProductMutation(w, r, &input) {
@@ -321,6 +347,55 @@ func (s *Handler) cancelMaintenance(w stdhttp.ResponseWriter, r *stdhttp.Request
 	}
 	window, err := s.operatorService.CancelMaintenance(r.Context(), monitoringapplication.MaintenanceCancelCommand{ID: r.PathValue("id"), Principal: principal, IdempotencyKey: r.Header.Get("Idempotency-Key")})
 	writeOperatorResult(w, r, window, err)
+}
+
+func (s *Handler) traceCuration(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+	if s.traceCurationService == nil {
+		writeJSON(w, stdhttp.StatusOK, monitoringapplication.TraceCurationSnapshot{
+			GeneratedAt: time.Now().UTC(), ManagementEnabled: false, Feedback: []monitoringapplication.TraceFeedback{},
+			EvaluationCases: []monitoringapplication.EvaluationCase{}, QualityTrend: []monitoringapplication.QualityTrendPoint{},
+		})
+		return
+	}
+	principal, ok := operatorPrincipal(r)
+	if !ok {
+		writeProductError(w, r, stdhttp.StatusUnauthorized, "monitoring.operator_identity_required")
+		return
+	}
+	snapshot, err := s.traceCurationService.Snapshot(r.Context(), principal)
+	writeOperatorResult(w, r, snapshot, err)
+}
+
+func (s *Handler) addTraceFeedback(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+	var input traceFeedbackInput
+	if !decodeProductMutation(w, r, &input) {
+		return
+	}
+	principal, ok := operatorPrincipal(r)
+	if !ok {
+		writeProductError(w, r, stdhttp.StatusUnauthorized, "monitoring.operator_identity_required")
+		return
+	}
+	record, err := s.traceCurationService.AddFeedback(r.Context(), monitoringapplication.TraceFeedbackCommand{
+		TraceID: input.TraceID, Rating: input.Rating, Note: input.Note, Principal: principal, IdempotencyKey: r.Header.Get("Idempotency-Key"),
+	})
+	writeOperatorResult(w, r, record, err)
+}
+
+func (s *Handler) createEvaluationCase(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+	var input evaluationCaseInput
+	if !decodeProductMutation(w, r, &input) {
+		return
+	}
+	principal, ok := operatorPrincipal(r)
+	if !ok {
+		writeProductError(w, r, stdhttp.StatusUnauthorized, "monitoring.operator_identity_required")
+		return
+	}
+	record, err := s.traceCurationService.CreateEvaluationCase(r.Context(), monitoringapplication.EvaluationCaseCommand{
+		TraceID: input.TraceID, Reason: input.Reason, Principal: principal, IdempotencyKey: r.Header.Get("Idempotency-Key"),
+	})
+	writeOperatorResult(w, r, record, err)
 }
 
 func decodeProductMutation(w stdhttp.ResponseWriter, r *stdhttp.Request, target any) bool {
@@ -389,6 +464,35 @@ func (s *Handler) traceLink(w stdhttp.ResponseWriter, r *stdhttp.Request) {
 	writeJSON(w, stdhttp.StatusOK, link)
 }
 
+func (s *Handler) compareTraces(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+	left := strings.TrimSpace(r.URL.Query().Get("left"))
+	right := strings.TrimSpace(r.URL.Query().Get("right"))
+	if !stableTraceID.MatchString(left) || !stableTraceID.MatchString(right) || strings.EqualFold(left, right) {
+		httpresponse.WriteError(w, r, httpresponse.Failure{Status: stdhttp.StatusBadRequest, Code: "monitoring.trace_compare_invalid"})
+		return
+	}
+	comparison, err := s.queries.CompareTraces(r.Context(), left, right)
+	if err != nil {
+		httpresponse.WriteError(w, r, httpresponse.Failure{Status: stdhttp.StatusServiceUnavailable, Code: "monitoring.trace_compare_unavailable"})
+		return
+	}
+	writeJSON(w, stdhttp.StatusOK, comparison)
+}
+
+func (s *Handler) executionTimeline(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+	search, err := traceSearchFromRequest(r)
+	if err != nil || (search.ThreadID == "" && (search.Owner == "" || search.ExecutionID == "")) || (search.ThreadID != "" && search.ExecutionID != "") {
+		httpresponse.WriteError(w, r, httpresponse.Failure{Status: stdhttp.StatusBadRequest, Code: "monitoring.execution_query_invalid"})
+		return
+	}
+	timeline, err := s.queries.ExecutionTimeline(r.Context(), search)
+	if err != nil {
+		httpresponse.WriteError(w, r, httpresponse.Failure{Status: stdhttp.StatusServiceUnavailable, Code: "monitoring.execution_unavailable"})
+		return
+	}
+	writeJSON(w, stdhttp.StatusOK, timeline)
+}
+
 func (s *Handler) logs(w stdhttp.ResponseWriter, r *stdhttp.Request) {
 	query := r.URL.Query()
 	start, startErr := time.Parse(time.RFC3339Nano, query.Get("start"))
@@ -436,10 +540,10 @@ func traceSearchFromRequest(r *stdhttp.Request) (monitoringapplication.TraceSear
 	search := monitoringapplication.TraceSearch{
 		Start: start, End: end, Limit: limit,
 		Service: query.Get("service"), Owner: query.Get("owner"), Module: query.Get("module"),
-		SpanKind: query.Get("span_kind"), ExecutionID: query.Get("execution_id"), Model: query.Get("model"), Tool: query.Get("tool"),
+		SpanKind: query.Get("span_kind"), ExecutionID: query.Get("execution_id"), ThreadID: query.Get("thread_id"), Model: query.Get("model"), Tool: query.Get("tool"),
 		Status: monitoringapplication.TraceStatus(query.Get("status")), MinimumDuration: minimumDuration,
 	}
-	for _, value := range []string{search.Service, search.Owner, search.Module, search.SpanKind, search.ExecutionID, search.Model, search.Tool} {
+	for _, value := range []string{search.Service, search.Owner, search.Module, search.SpanKind, search.ExecutionID, search.ThreadID, search.Model, search.Tool} {
 		value = strings.TrimSpace(value)
 		if value != "" && !stableTraceFilter.MatchString(value) {
 			return monitoringapplication.TraceSearch{}, errors.New("trace filter is invalid")

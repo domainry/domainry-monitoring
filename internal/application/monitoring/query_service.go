@@ -24,6 +24,7 @@ type AlertReader interface {
 
 type TraceReader interface {
 	Search(context.Context, TraceSearch) (TraceSearchResult, error)
+	Trace(context.Context, string, time.Time, time.Time) (ExecutionTrace, error)
 }
 
 type LogReader interface {
@@ -618,6 +619,258 @@ func (service *QueryService) SearchTraces(ctx context.Context, search TraceSearc
 		}
 	}
 	return result, nil
+}
+
+func (service *QueryService) CompareTraces(ctx context.Context, leftTraceID, rightTraceID string) (TraceComparison, error) {
+	left, err := service.traces.Trace(ctx, leftTraceID, time.Time{}, time.Time{})
+	if err != nil {
+		return TraceComparison{}, errors.New("left trace evidence unavailable")
+	}
+	right, err := service.traces.Trace(ctx, rightTraceID, time.Time{}, time.Time{})
+	if err != nil {
+		return TraceComparison{}, errors.New("right trace evidence unavailable")
+	}
+	leftAnalysis, rightAnalysis := analyzeExecutionTrace(left), analyzeExecutionTrace(right)
+	return TraceComparison{
+		GeneratedAt: service.now().UTC(), Left: leftAnalysis, Right: rightAnalysis,
+		Delta: TraceComparisonDelta{
+			DurationMillis: floatDelta(leftAnalysis.DurationMillis, rightAnalysis.DurationMillis),
+			SpanCount:      rightAnalysis.SpanCount - leftAnalysis.SpanCount,
+			ModelCallCount: rightAnalysis.ModelCallCount - leftAnalysis.ModelCallCount,
+			ToolCallCount:  rightAnalysis.ToolCallCount - leftAnalysis.ToolCallCount,
+			InputTokens:    intDelta(leftAnalysis.InputTokens, rightAnalysis.InputTokens),
+			OutputTokens:   intDelta(leftAnalysis.OutputTokens, rightAnalysis.OutputTokens),
+			TotalTokens:    intDelta(leftAnalysis.TotalTokens, rightAnalysis.TotalTokens),
+			CostUSD:        floatPointerDelta(leftAnalysis.CostUSD, rightAnalysis.CostUSD),
+			FirstTokenMS:   floatPointerDelta(leftAnalysis.FirstTokenMillisAvg, rightAnalysis.FirstTokenMillisAvg),
+		},
+	}, nil
+}
+
+func (service *QueryService) ExecutionTimeline(ctx context.Context, search TraceSearch) (ExecutionTimeline, error) {
+	kind, key := "", ""
+	if strings.TrimSpace(search.ThreadID) != "" && strings.TrimSpace(search.ExecutionID) == "" {
+		kind, key = "thread", strings.TrimSpace(search.ThreadID)
+	} else if strings.TrimSpace(search.ExecutionID) != "" && strings.TrimSpace(search.ThreadID) == "" && strings.TrimSpace(search.Owner) != "" {
+		kind, key = "owner_execution", strings.TrimSpace(search.ExecutionID)
+	} else {
+		return ExecutionTimeline{}, errors.New("execution aggregation requires one exact thread or owner execution")
+	}
+	result, err := service.SearchTraces(ctx, search)
+	if err != nil {
+		return ExecutionTimeline{}, err
+	}
+	timeline := ExecutionTimeline{
+		GeneratedAt: service.now().UTC(), AggregationKind: kind, AggregationKey: key,
+		Owner: strings.TrimSpace(search.Owner), ThreadID: strings.TrimSpace(search.ThreadID),
+		Availability: SignalUnknown, Analyses: []TraceAnalysis{}, Traces: result.Traces,
+	}
+	if len(result.Traces) == 0 {
+		return timeline, nil
+	}
+	timeline.Availability = SignalAvailable
+	for _, summary := range result.Traces {
+		trace, traceErr := service.traces.Trace(ctx, summary.TraceID, time.Time{}, time.Time{})
+		if traceErr != nil {
+			return ExecutionTimeline{}, errors.New("execution trace evidence unavailable")
+		}
+		analysis := analyzeExecutionTrace(trace)
+		timeline.Analyses = append(timeline.Analyses, analysis)
+		if analysis.Status == TraceStatusError {
+			timeline.ErrorCount++
+		}
+	}
+	timeline.TraceCount = len(timeline.Analyses)
+	timeline.TotalDurationMillis = sumTraceFloat(timeline.Analyses, func(item TraceAnalysis) *float64 { value := item.DurationMillis; return &value })
+	timeline.InputTokens = sumTraceInt(timeline.Analyses, func(item TraceAnalysis) *int64 { return item.InputTokens })
+	timeline.OutputTokens = sumTraceInt(timeline.Analyses, func(item TraceAnalysis) *int64 { return item.OutputTokens })
+	timeline.TotalTokens = sumTraceInt(timeline.Analyses, func(item TraceAnalysis) *int64 { return item.TotalTokens })
+	timeline.CostUSD = sumTraceFloat(timeline.Analyses, func(item TraceAnalysis) *float64 { return item.CostUSD })
+	return timeline, nil
+}
+
+func analyzeExecutionTrace(trace ExecutionTrace) TraceAnalysis {
+	analysis := TraceAnalysis{
+		TraceID: trace.TraceID, Status: trace.Status, DurationMillis: trace.DurationMillis,
+		SpanCount: len(trace.Spans), ToolSequence: []string{}, OperationSequence: []string{},
+	}
+	services := map[string]struct{}{}
+	modelSpans := make([]ExecutionSpan, 0)
+	for _, span := range trace.Spans {
+		if span.Service != "" && span.Service != "unknown" {
+			services[span.Service] = struct{}{}
+		}
+		if analysis.Owner == "" {
+			analysis.Owner = firstTraceString(span.Owner, span.Attributes["domainry.owner"])
+		}
+		if analysis.OwnerExecutionID == "" {
+			analysis.OwnerExecutionID = traceString(span.Attributes["domainry.execution_id"])
+		}
+		if analysis.ThreadID == "" {
+			analysis.ThreadID = traceString(span.Attributes["domainry.thread_id"])
+		}
+		if operation := traceString(span.Attributes["domainry.operation.key"]); operation != "" && len(analysis.OperationSequence) < 200 {
+			analysis.OperationSequence = append(analysis.OperationSequence, operation)
+		}
+		spanKind := traceString(span.Attributes["domainry.span.kind"])
+		if spanKind == "model" || traceString(span.Attributes["gen_ai.request.model"]) != "" {
+			modelSpans = append(modelSpans, span)
+		}
+		if spanKind == "tool" || traceString(span.Attributes["domainry.tool.name"]) != "" {
+			analysis.ToolCallCount++
+			if tool := traceString(span.Attributes["domainry.tool.name"]); tool != "" && len(analysis.ToolSequence) < 200 {
+				analysis.ToolSequence = append(analysis.ToolSequence, tool)
+			}
+		}
+	}
+	analysis.ServiceCount = len(services)
+	analysis.ModelCallCount = len(modelSpans)
+	analysis.InputTokens = sumModelInt(modelSpans, "gen_ai.usage.input_tokens")
+	analysis.OutputTokens = sumModelInt(modelSpans, "gen_ai.usage.output_tokens")
+	analysis.TotalTokens = sumModelInt(modelSpans, "gen_ai.usage.total_tokens")
+	analysis.CostUSD = sumModelFloat(modelSpans, "gen_ai.usage.cost_usd", "domainry.gen_ai.cost")
+	analysis.FirstTokenMillisAvg = averageModelFloat(modelSpans, "domainry.gen_ai.first_token_ms")
+	return analysis
+}
+
+func firstTraceString(value string, attribute any) string {
+	if value = strings.TrimSpace(value); value != "" {
+		return value
+	}
+	return traceString(attribute)
+}
+
+func traceString(value any) string {
+	text, _ := value.(string)
+	return strings.TrimSpace(text)
+}
+
+func traceInt(value any) (*int64, bool) {
+	switch typed := value.(type) {
+	case int64:
+		return &typed, true
+	case int:
+		converted := int64(typed)
+		return &converted, true
+	case float64:
+		if typed != float64(int64(typed)) {
+			return nil, false
+		}
+		converted := int64(typed)
+		return &converted, true
+	default:
+		return nil, false
+	}
+}
+
+func traceFloat(value any) (*float64, bool) {
+	switch typed := value.(type) {
+	case float64:
+		return &typed, true
+	case int64:
+		converted := float64(typed)
+		return &converted, true
+	case int:
+		converted := float64(typed)
+		return &converted, true
+	default:
+		return nil, false
+	}
+}
+
+func sumModelInt(spans []ExecutionSpan, key string) *int64 {
+	if len(spans) == 0 {
+		return nil
+	}
+	var total int64
+	for _, span := range spans {
+		value, ok := traceInt(span.Attributes[key])
+		if !ok {
+			return nil
+		}
+		total += *value
+	}
+	return &total
+}
+
+func sumModelFloat(spans []ExecutionSpan, keys ...string) *float64 {
+	if len(spans) == 0 {
+		return nil
+	}
+	var total float64
+	for _, span := range spans {
+		var value *float64
+		for _, key := range keys {
+			if candidate, ok := traceFloat(span.Attributes[key]); ok {
+				value = candidate
+				break
+			}
+		}
+		if value == nil {
+			return nil
+		}
+		total += *value
+	}
+	return &total
+}
+
+func averageModelFloat(spans []ExecutionSpan, key string) *float64 {
+	total := sumModelFloat(spans, key)
+	if total == nil {
+		return nil
+	}
+	value := *total / float64(len(spans))
+	return &value
+}
+
+func intDelta(left, right *int64) *int64 {
+	if left == nil || right == nil {
+		return nil
+	}
+	value := *right - *left
+	return &value
+}
+
+func floatDelta(left, right float64) *float64 {
+	value := right - left
+	return &value
+}
+
+func floatPointerDelta(left, right *float64) *float64 {
+	if left == nil || right == nil {
+		return nil
+	}
+	return floatDelta(*left, *right)
+}
+
+func sumTraceInt(items []TraceAnalysis, value func(TraceAnalysis) *int64) *int64 {
+	if len(items) == 0 {
+		return nil
+	}
+	var total int64
+	for _, item := range items {
+		current := value(item)
+		if current == nil {
+			return nil
+		}
+		total += *current
+	}
+	return &total
+}
+
+func sumTraceFloat(items []TraceAnalysis, value func(TraceAnalysis) *float64) *float64 {
+	if len(items) == 0 {
+		return nil
+	}
+	var total float64
+	for _, item := range items {
+		current := value(item)
+		if current == nil {
+			return nil
+		}
+		total += *current
+	}
+	return &total
 }
 
 func (service *QueryService) TraceLink(traceID string) (TraceLink, error) {

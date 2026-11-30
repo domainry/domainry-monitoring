@@ -119,6 +119,8 @@ func MonitoringPermissionDefinitions() []identitysdk.PermissionDefinition {
 		monitoringPermission(monitoringapplication.PermissionAlertRead, "alert", "read", "Alerts", "Read", "Read active alerts"),
 		monitoringPermission(monitoringapplication.PermissionAlertManage, "alert", "manage", "Alerts", "Manage", "Manage alerts and maintenance"),
 		monitoringPermission(monitoringapplication.PermissionTraceRead, "trace", "read", "Traces", "Read", "Read trace evidence"),
+		monitoringPermission(monitoringapplication.PermissionTraceFeedbackManage, "trace.feedback", "manage", "Trace feedback", "Manage", "Manage trace feedback"),
+		monitoringPermission(monitoringapplication.PermissionEvaluationCaseManage, "evaluation.case", "manage", "Evaluation cases", "Manage", "Create evaluation cases from failed traces"),
 		monitoringPermission(monitoringapplication.PermissionLogRead, "log", "read", "Logs", "Read", "Read redacted log evidence"),
 		monitoringPermission(monitoringapplication.PermissionPipelineRead, "pipeline", "read", "Telemetry pipeline", "Read", "Read telemetry pipeline state"),
 		monitoringPermission(monitoringapplication.PermissionControlExecute, "control", "execute", "Recovery controls", "Execute", "Execute approved recovery controls"),

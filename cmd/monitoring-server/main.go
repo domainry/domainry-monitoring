@@ -76,7 +76,7 @@ func run() (runErr error) {
 		return errors.New("MONITOR_LOCAL_READ_ONLY must be a boolean")
 	}
 	startupFailure = logging.Failure{Stage: "module_assembly"}
-	queryService, alertReader, alertmanagerClient, err := openQueryService(metrics)
+	queryService, alertReader, traceReader, alertmanagerClient, err := openQueryService(metrics)
 	if err != nil {
 		return err
 	}
@@ -91,9 +91,10 @@ func run() (runErr error) {
 		}
 	}
 	var operatorService *monitoringapplication.OperatorService
+	var traceCurationService *monitoringapplication.TraceCurationService
 	var operatorDB *sql.DB
 	if !allowLocalRead {
-		operatorService, operatorDB, err = openOperatorService(lifecycle, alertReader, alertmanagerClient)
+		operatorService, traceCurationService, operatorDB, err = openOperatorServices(lifecycle, alertReader, alertmanagerClient, traceReader)
 		if err != nil {
 			return err
 		}
@@ -119,7 +120,7 @@ func run() (runErr error) {
 		productGuard = productIdentity.ProductGuard()
 	}
 	handler, err := monitoringsaas.New(monitoringsaas.Options{
-		Queries: queryService, Controls: controlService, Operators: operatorService, WebRoot: webRoot,
+		Queries: queryService, Controls: controlService, Operators: operatorService, TraceCuration: traceCurationService, WebRoot: webRoot,
 		AllowUnauthenticatedRead: allowLocalRead, ProductGuard: productGuard,
 	})
 	if err != nil {
@@ -165,66 +166,67 @@ func run() (runErr error) {
 	}
 }
 
-func openQueryService(metrics *selfmetrics.Collector) (*monitoringapplication.QueryService, monitoringapplication.AlertReader, *alertmanager.Client, error) {
+func openQueryService(metrics *selfmetrics.Collector) (*monitoringapplication.QueryService, monitoringapplication.AlertReader, monitoringapplication.TraceReader, *alertmanager.Client, error) {
 	prometheusClient, err := prometheus.NewClient(prometheus.Config{Endpoint: firstNonEmpty(os.Getenv("PROMETHEUS_ORIGIN"), "http://127.0.0.1:9090")})
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	alertmanagerClient, err := alertmanager.NewClient(alertmanager.Config{Endpoint: firstNonEmpty(os.Getenv("ALERTMANAGER_ORIGIN"), "http://127.0.0.1:9093")})
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	tempoClient, err := tempo.NewClient(tempo.Config{Endpoint: firstNonEmpty(os.Getenv("TEMPO_ORIGIN"), "http://127.0.0.1:3200")})
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	lokiClient, err := loki.NewClient(loki.Config{
 		Endpoint: firstNonEmpty(os.Getenv("LOKI_ORIGIN"), "http://127.0.0.1:3100"),
 		Tenant:   firstNonEmpty(os.Getenv("LOKI_TENANT"), "runtime|critical"),
 	})
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	organization, err := strconv.Atoi(firstNonEmpty(os.Getenv("GRAFANA_ORG_ID"), "1"))
 	if err != nil || organization <= 0 {
-		return nil, nil, nil, errors.New("GRAFANA_ORG_ID must be a positive integer")
+		return nil, nil, nil, nil, errors.New("GRAFANA_ORG_ID must be a positive integer")
 	}
 	links, err := grafana.NewLinkBuilder(grafana.Config{
 		PublicURL: firstNonEmpty(os.Getenv("GRAFANA_PUBLIC_URL"), "http://127.0.0.1:3300"),
 		TempoUID:  firstNonEmpty(os.Getenv("GRAFANA_TEMPO_UID"), "tempo"), Organization: organization,
 	})
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	alertReader := metrics.AlertReader(alertmanagerClient)
+	traceReader := metrics.TraceReader(tempoClient)
 	queries, err := monitoringapplication.NewQueryService(monitoringapplication.QueryDependencies{
 		Metrics: metrics.MetricReader(prometheusClient), Alerts: alertReader,
-		Traces: metrics.TraceReader(tempoClient), Logs: metrics.LogReader(lokiClient), Links: links,
+		Traces: traceReader, Logs: metrics.LogReader(lokiClient), Links: links,
 	})
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
-	return queries, alertReader, alertmanagerClient, nil
+	return queries, alertReader, traceReader, alertmanagerClient, nil
 }
 
-func openOperatorService(ctx context.Context, alerts monitoringapplication.AlertReader, silences monitoringapplication.MaintenanceSilencer) (*monitoringapplication.OperatorService, *sql.DB, error) {
+func openOperatorServices(ctx context.Context, alerts monitoringapplication.AlertReader, silences monitoringapplication.MaintenanceSilencer, traces monitoringapplication.TraceReader) (*monitoringapplication.OperatorService, *monitoringapplication.TraceCurationService, *sql.DB, error) {
 	databasePath := strings.TrimSpace(os.Getenv("MONITOR_DATABASE_PATH"))
 	if databasePath == "" || !filepath.IsAbs(databasePath) {
-		return nil, nil, errors.New("MONITOR_DATABASE_PATH must be an absolute path in authenticated mode")
+		return nil, nil, nil, errors.New("MONITOR_DATABASE_PATH must be an absolute path in authenticated mode")
 	}
 	parent := filepath.Dir(databasePath)
 	if info, err := os.Stat(parent); err != nil || !info.IsDir() {
-		return nil, nil, errors.New("MONITOR_DATABASE_PATH parent directory is unavailable")
+		return nil, nil, nil, errors.New("MONITOR_DATABASE_PATH parent directory is unavailable")
 	}
 	dsn := (&url.URL{Scheme: "file", Path: databasePath}).String() + "?_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)&_pragma=journal_mode(WAL)"
 	database, err := sql.Open("sqlite", dsn)
 	if err != nil {
-		return nil, nil, errors.New("open Monitor operator state database")
+		return nil, nil, nil, errors.New("open Monitor operator state database")
 	}
 	database.SetMaxOpenConns(1)
 	database.SetMaxIdleConns(1)
-	closeOnFailure := func(failure error) (*monitoringapplication.OperatorService, *sql.DB, error) {
-		return nil, nil, errors.Join(failure, database.Close())
+	closeOnFailure := func(failure error) (*monitoringapplication.OperatorService, *monitoringapplication.TraceCurationService, *sql.DB, error) {
+		return nil, nil, nil, errors.Join(failure, database.Close())
 	}
 	if err = database.PingContext(ctx); err != nil {
 		return closeOnFailure(errors.New("connect Monitor operator state database"))
@@ -243,7 +245,11 @@ func openOperatorService(ctx context.Context, alerts monitoringapplication.Alert
 	if err != nil {
 		return closeOnFailure(err)
 	}
-	return service, database, nil
+	curation, err := monitoringapplication.NewTraceCurationService(repository, traces, nil)
+	if err != nil {
+		return closeOnFailure(err)
+	}
+	return service, curation, database, nil
 }
 
 func openControlService(alerts monitoringapplication.AlertReader) (*monitoringapplication.ControlService, error) {

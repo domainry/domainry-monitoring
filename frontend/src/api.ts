@@ -10,6 +10,11 @@ import type {
   RecoveryControlInput,
   RecoveryControlReceipt,
   TraceFilters,
+  TraceComparison,
+  ExecutionTimeline,
+  TraceCurationSnapshot,
+  TraceFeedback,
+  EvaluationCase,
   TraceSearchResult,
 } from "./types"
 
@@ -166,4 +171,33 @@ export function searchTraces(filters: TraceFilters, signal?: AbortSignal) {
 
 export function readTraceLink(traceID: string, signal?: AbortSignal) {
   return request<{ trace_id: string; grafana_url: string }>(`/api/monitoring/v2/traces/${encodeURIComponent(traceID)}/link`, signal)
+}
+
+export function compareTraces(left: string, right: string, signal?: AbortSignal) {
+  const query = new URLSearchParams({ left, right })
+  return request<TraceComparison>(`/api/monitoring/v2/traces/compare?${query}`, signal)
+}
+
+export function readExecutionTimeline(filters: TraceFilters, trace: { owner?: string; owner_execution_id?: string; thread_id?: string }, signal?: AbortSignal) {
+  const end = new Date()
+  const start = new Date(end.getTime() - windowMillis(filters.window))
+  const query = new URLSearchParams({ start: start.toISOString(), end: end.toISOString(), limit: String(filters.limit) })
+  if (trace.thread_id) query.set("thread_id", trace.thread_id)
+  else {
+    if (trace.owner) query.set("owner", trace.owner)
+    if (trace.owner_execution_id) query.set("execution_id", trace.owner_execution_id)
+  }
+  return request<ExecutionTimeline>(`/api/monitoring/v2/executions?${query}`, signal)
+}
+
+export function readTraceCuration(signal?: AbortSignal) {
+  return request<TraceCurationSnapshot>("/api/monitoring/v2/trace-curation", signal)
+}
+
+export function addTraceFeedback(traceID: string, rating: "positive" | "negative", note: string, key: string) {
+  return mutateOperatorState<TraceFeedback>("/api/monitoring/v2/trace-feedback", "POST", { trace_id: traceID, rating, note }, key)
+}
+
+export function createEvaluationCase(traceID: string, reason: string, key: string) {
+  return mutateOperatorState<EvaluationCase>("/api/monitoring/v2/evaluation-cases", "POST", { trace_id: traceID, reason }, key)
 }

@@ -164,7 +164,7 @@ func TestMonitoringPersistenceOwnsOnlyOperatorState(t *testing.T) {
 		t.Fatal(err)
 	}
 	source := string(storeSource)
-	for _, required := range []string{"_monitor_incidents", "_monitor_incident_notes", "_monitor_maintenance_windows"} {
+	for _, required := range []string{"_monitor_incidents", "_monitor_incident_notes", "_monitor_maintenance_windows", "_monitor_trace_feedback", "_monitor_evaluation_cases"} {
 		if !strings.Contains(source, "CREATE TABLE IF NOT EXISTS "+required) {
 			t.Errorf("operator state schema is missing %s", required)
 		}

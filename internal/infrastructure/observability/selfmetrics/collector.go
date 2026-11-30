@@ -202,6 +202,12 @@ func (reader traceReader) Search(ctx context.Context, search monitoringapplicati
 	return reader.next.Search(ctx, search)
 }
 
+func (reader traceReader) Trace(ctx context.Context, traceID string, start, end time.Time) (result monitoringapplication.ExecutionTrace, err error) {
+	started := time.Now()
+	defer func() { reader.collector.observeBackend("tempo", "trace", started, err) }()
+	return reader.next.Trace(ctx, traceID, start, end)
+}
+
 type logReader struct {
 	next      monitoringapplication.LogReader
 	collector *Collector
@@ -254,7 +260,7 @@ func boundedBackend(value string) string {
 
 func boundedOperation(value string) string {
 	switch strings.TrimSpace(value) {
-	case "instant", "range", "active", "search", "trace_logs":
+	case "instant", "range", "active", "search", "trace", "trace_logs":
 		return strings.TrimSpace(value)
 	default:
 		return "other"

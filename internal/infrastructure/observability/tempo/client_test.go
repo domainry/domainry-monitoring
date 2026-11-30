@@ -28,6 +28,7 @@ func TestSearchCompilesBoundedFiltersAndProjectsStableSummaries(t *testing.T) {
 						{"key": "domainry.owner", "value": map[string]string{"stringValue": "agent"}},
 						{"key": "domainry.module", "value": map[string]string{"stringValue": "agent"}},
 						{"key": "domainry.execution_id", "value": map[string]string{"stringValue": "execution-42"}},
+						{"key": "domainry.thread_id", "value": map[string]string{"stringValue": "agentthread_0123456789abcdef"}},
 						{"key": "gen_ai.prompt", "value": map[string]string{"stringValue": "customer secret"}},
 					},
 				}}}},
@@ -42,7 +43,7 @@ func TestSearchCompilesBoundedFiltersAndProjectsStableSummaries(t *testing.T) {
 	}
 	end := time.Date(2026, 11, 29, 15, 0, 0, 0, time.UTC)
 	result, err := client.Search(t.Context(), monitoring.TraceSearch{
-		Start: end.Add(-time.Hour), End: end, Limit: 50, Service: "domainry-runtime", Owner: "agent", Status: monitoring.TraceStatusError,
+		Start: end.Add(-time.Hour), End: end, Limit: 50, Service: "domainry-runtime", Owner: "agent", ThreadID: "agentthread_0123456789abcdef", Status: monitoring.TraceStatusError,
 		MinimumDuration: 500 * time.Millisecond,
 	})
 	if err != nil {
@@ -50,7 +51,7 @@ func TestSearchCompilesBoundedFiltersAndProjectsStableSummaries(t *testing.T) {
 	}
 	query := <-queries
 	traceQL := query.Get("q")
-	for _, fragment := range []string{businessTracePredicate, `resource.service.name = "domainry-runtime"`, `span.domainry.owner = "agent"`, `span:status = error`, `trace:duration >= 500ms`, `most_recent = true`} {
+	for _, fragment := range []string{businessTracePredicate, `resource.service.name = "domainry-runtime"`, `span.domainry.owner = "agent"`, `span.domainry.thread_id = "agentthread_0123456789abcdef"`, `span:status = error`, `trace:duration >= 500ms`, `select(span.domainry.owner, span.domainry.module, span.domainry.execution_id, span.domainry.thread_id)`, `most_recent = true`} {
 		if !strings.Contains(traceQL, fragment) {
 			t.Fatalf("TraceQL %q missing %q", traceQL, fragment)
 		}
@@ -59,7 +60,7 @@ func TestSearchCompilesBoundedFiltersAndProjectsStableSummaries(t *testing.T) {
 		t.Fatalf("query=%v result=%#v", query, result)
 	}
 	trace := result.Traces[0]
-	if trace.Owner != "agent" || trace.Module != "agent" || trace.OwnerExecutionID != "execution-42" || strings.Contains(strings.Join([]string{trace.Owner, trace.Module, trace.OwnerExecutionID}, " "), "secret") {
+	if trace.Owner != "agent" || trace.Module != "agent" || trace.OwnerExecutionID != "execution-42" || trace.ThreadID != "agentthread_0123456789abcdef" || strings.Contains(strings.Join([]string{trace.Owner, trace.Module, trace.OwnerExecutionID, trace.ThreadID}, " "), "secret") {
 		t.Fatalf("unsafe or incomplete trace metadata=%#v", trace)
 	}
 }
@@ -144,6 +145,7 @@ func TestTraceProjectsTreeWaterfallSafeAttributesAndLinks(t *testing.T) {
 	for key, expected := range map[string]any{
 		"domainry.span.kind":             "model",
 		"domainry.execution_id":          "execution-42",
+		"domainry.thread_id":             "agentthread_0123456789abcdef",
 		"domainry.content.reference":     "model:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 		"domainry.step":                  int64(0),
 		"domainry.attempt":               int64(2),
@@ -164,6 +166,24 @@ func TestTraceProjectsTreeWaterfallSafeAttributesAndLinks(t *testing.T) {
 	}
 	if _, leaked := model.Attributes["gen_ai.prompt"]; leaked {
 		t.Fatalf("sensitive prompt leaked: %#v", model.Attributes)
+	}
+}
+
+func TestTraceProjectsTempoThreeOTLPBase64Identifiers(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, _ *http.Request) {
+		_, _ = response.Write([]byte(`{"batches":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"domainry-agent"}}]},"scopeSpans":[{"spans":[{"traceId":"S/kvNXezTaac6SnQ4ORzZg==","spanId":"AAAAAAAAAAE=","name":"agent.run","startTimeUnixNano":"1000000000","endTimeUnixNano":"2000000000","attributes":[{"key":"domainry.owner","value":{"stringValue":"agent"}},{"key":"domainry.execution_id","value":{"stringValue":"run-1"}}],"status":{"code":"STATUS_CODE_OK"}}]}]}]}`))
+	}))
+	t.Cleanup(server.Close)
+	client, err := NewClient(Config{Endpoint: server.URL, HTTPClient: server.Client()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	trace, err := client.Trace(t.Context(), "4bf92f3577b34da69ce929d0e0e47366", time.Time{}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if trace.RootSpanID != "0000000000000001" || len(trace.Spans) != 1 || trace.Spans[0].SpanID != "0000000000000001" {
+		t.Fatalf("trace=%#v", trace)
 	}
 }
 
@@ -204,7 +224,7 @@ const traceFixture = `{
     {
       "resource": {"attributes": [{"key":"service.name","value":{"stringValue":"domainry-agent"}}]},
       "scopeSpans": [{"spans": [
-        {"traceId":"4bf92f3577b34da6a3ce929d0e0e4736","spanId":"0000000000000003","parentSpanId":"0000000000000001","name":"model.generate","kind":"SPAN_KIND_CLIENT","startTimeUnixNano":"2500000000","endTimeUnixNano":"4500000000","attributes":[{"key":"domainry.owner","value":{"stringValue":"agent"}},{"key":"domainry.module","value":{"stringValue":"agent"}},{"key":"domainry.operation.key","value":{"stringValue":"agent.conversation.model"}},{"key":"domainry.span.kind","value":{"stringValue":"model"}},{"key":"domainry.execution_id","value":{"stringValue":"execution-42"}},{"key":"domainry.content.reference","value":{"stringValue":"model:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},{"key":"domainry.step","value":{"intValue":"0"}},{"key":"domainry.attempt","value":{"intValue":"2"}},{"key":"domainry.finish_reason","value":{"stringValue":"stop"}},{"key":"domainry.gen_ai.first_token_ms","value":{"doubleValue":125.5}},{"key":"gen_ai.system","value":{"stringValue":"openai"}},{"key":"gen_ai.request.model","value":{"stringValue":"gpt-domainry"}},{"key":"gen_ai.usage.input_tokens","value":{"intValue":"41"}},{"key":"gen_ai.usage.output_tokens","value":{"intValue":"7"}},{"key":"gen_ai.usage.total_tokens","value":{"intValue":"48"}},{"key":"gen_ai.usage.cost_usd","value":{"doubleValue":0.00025}},{"key":"gen_ai.prompt","value":{"stringValue":"customer secret"}}],"status":{"code":"STATUS_CODE_UNSET"},"links":[{"traceId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","spanId":"0000000000000009","attributes":[{"key":"domainry.execution_id","value":{"stringValue":"execution-2"}}]}]}
+        {"traceId":"4bf92f3577b34da6a3ce929d0e0e4736","spanId":"0000000000000003","parentSpanId":"0000000000000001","name":"model.generate","kind":"SPAN_KIND_CLIENT","startTimeUnixNano":"2500000000","endTimeUnixNano":"4500000000","attributes":[{"key":"domainry.owner","value":{"stringValue":"agent"}},{"key":"domainry.module","value":{"stringValue":"agent"}},{"key":"domainry.operation.key","value":{"stringValue":"agent.conversation.model"}},{"key":"domainry.span.kind","value":{"stringValue":"model"}},{"key":"domainry.execution_id","value":{"stringValue":"execution-42"}},{"key":"domainry.thread_id","value":{"stringValue":"agentthread_0123456789abcdef"}},{"key":"domainry.content.reference","value":{"stringValue":"model:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},{"key":"domainry.step","value":{"intValue":"0"}},{"key":"domainry.attempt","value":{"intValue":"2"}},{"key":"domainry.finish_reason","value":{"stringValue":"stop"}},{"key":"domainry.gen_ai.first_token_ms","value":{"doubleValue":125.5}},{"key":"gen_ai.system","value":{"stringValue":"openai"}},{"key":"gen_ai.request.model","value":{"stringValue":"gpt-domainry"}},{"key":"gen_ai.usage.input_tokens","value":{"intValue":"41"}},{"key":"gen_ai.usage.output_tokens","value":{"intValue":"7"}},{"key":"gen_ai.usage.total_tokens","value":{"intValue":"48"}},{"key":"gen_ai.usage.cost_usd","value":{"doubleValue":0.00025}},{"key":"gen_ai.prompt","value":{"stringValue":"customer secret"}}],"status":{"code":"STATUS_CODE_UNSET"},"links":[{"traceId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","spanId":"0000000000000009","attributes":[{"key":"domainry.execution_id","value":{"stringValue":"execution-2"}}]}]}
       ]}]
     }
   ]

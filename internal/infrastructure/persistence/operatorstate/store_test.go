@@ -114,7 +114,7 @@ func TestSchemaContainsOnlyMonitorOperatorStateTables(t *testing.T) {
 		}
 		names = append(names, name)
 	}
-	want := []string{"_monitor_incident_notes", "_monitor_incidents", "_monitor_maintenance_windows"}
+	want := []string{"_monitor_evaluation_cases", "_monitor_incident_notes", "_monitor_incidents", "_monitor_maintenance_windows", "_monitor_trace_feedback"}
 	if len(names) != len(want) {
 		t.Fatalf("tables=%v", names)
 	}
@@ -122,6 +122,41 @@ func TestSchemaContainsOnlyMonitorOperatorStateTables(t *testing.T) {
 		if names[index] != want[index] {
 			t.Fatalf("tables=%v", names)
 		}
+	}
+}
+
+func TestTraceCurationIsWorkspaceScopedAndStrictlyIdempotent(t *testing.T) {
+	store, _ := testStore(t)
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	principal := monitoring.OperatorPrincipal{WorkspaceID: "workspace-a", SubjectID: "operator-a"}
+	reference := monitoring.TraceReference{TraceID: "0123456789abcdef0123456789abcdef", Owner: "agent", OwnerExecutionID: "execution-42", ThreadID: "agentthread_42", Status: monitoring.TraceStatusError, StartedAt: now.Add(-time.Minute)}
+	feedbackCommand := monitoring.TraceFeedbackCommand{TraceID: reference.TraceID, Rating: "negative", Note: "bad", Principal: principal, IdempotencyKey: "feedback-1"}
+	feedback := monitoring.TraceFeedback{ID: "feedback_0123456789abcdef0123456789abcdef", Trace: reference, Rating: "negative", Note: "bad", CreatedBy: principal.SubjectID, CreatedAt: now}
+	first, err := store.AddTraceFeedback(t.Context(), feedbackCommand, feedback, feedbackCommand.IdempotencyKey)
+	if err != nil || first.ID != feedback.ID {
+		t.Fatalf("first=%#v err=%v", first, err)
+	}
+	replay, err := store.AddTraceFeedback(t.Context(), feedbackCommand, monitoring.TraceFeedback{ID: "feedback_ffffffffffffffffffffffffffffffff", Trace: reference, Rating: "negative", Note: "bad", CreatedBy: principal.SubjectID, CreatedAt: now.Add(time.Minute)}, feedbackCommand.IdempotencyKey)
+	if err != nil || replay.ID != feedback.ID {
+		t.Fatalf("replay=%#v err=%v", replay, err)
+	}
+	changed := feedback
+	changed.Rating = "positive"
+	if _, err = store.AddTraceFeedback(t.Context(), feedbackCommand, changed, feedbackCommand.IdempotencyKey); !errors.Is(err, monitoring.ErrOperatorStateConflict) {
+		t.Fatalf("changed feedback err=%v", err)
+	}
+	caseCommand := monitoring.EvaluationCaseCommand{TraceID: reference.TraceID, Reason: "regression", Principal: principal, IdempotencyKey: "case-1"}
+	caseRecord := monitoring.EvaluationCase{ID: "evalcase_0123456789abcdef0123456789abcdef", Trace: reference, Status: "open", Reason: "regression", CreatedBy: principal.SubjectID, CreatedAt: now}
+	if _, err = store.AddEvaluationCase(t.Context(), caseCommand, caseRecord, caseCommand.IdempotencyKey); err != nil {
+		t.Fatal(err)
+	}
+	feedbackItems, caseItems, err := store.TraceCurationSnapshot(t.Context(), principal, 20)
+	if err != nil || len(feedbackItems) != 1 || len(caseItems) != 1 {
+		t.Fatalf("feedback=%#v cases=%#v err=%v", feedbackItems, caseItems, err)
+	}
+	otherFeedback, otherCases, err := store.TraceCurationSnapshot(t.Context(), monitoring.OperatorPrincipal{WorkspaceID: "workspace-b", SubjectID: "operator-a"}, 20)
+	if err != nil || len(otherFeedback) != 0 || len(otherCases) != 0 {
+		t.Fatalf("cross workspace feedback=%#v cases=%#v err=%v", otherFeedback, otherCases, err)
 	}
 }
 

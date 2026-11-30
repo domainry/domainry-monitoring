@@ -63,8 +63,44 @@ CREATE TABLE IF NOT EXISTS _monitor_maintenance_windows (
   UNIQUE (workspace_id, create_key),
   UNIQUE (workspace_id, cancel_key)
 );
+CREATE TABLE IF NOT EXISTS _monitor_trace_feedback (
+  workspace_id TEXT NOT NULL,
+  id TEXT NOT NULL,
+  trace_id TEXT NOT NULL,
+  owner TEXT NOT NULL,
+  owner_execution_id TEXT NOT NULL,
+  thread_id TEXT NOT NULL,
+  trace_status TEXT NOT NULL CHECK (trace_status IN ('ok', 'error', 'unknown')),
+  trace_started_at_ns INTEGER NOT NULL,
+  rating TEXT NOT NULL CHECK (rating IN ('positive', 'negative')),
+  note TEXT NOT NULL,
+  created_by TEXT NOT NULL,
+  created_at_ns INTEGER NOT NULL,
+  idempotency_key TEXT NOT NULL,
+  PRIMARY KEY (workspace_id, id),
+  UNIQUE (workspace_id, idempotency_key)
+);
+CREATE TABLE IF NOT EXISTS _monitor_evaluation_cases (
+  workspace_id TEXT NOT NULL,
+  id TEXT NOT NULL,
+  trace_id TEXT NOT NULL,
+  owner TEXT NOT NULL,
+  owner_execution_id TEXT NOT NULL,
+  thread_id TEXT NOT NULL,
+  trace_status TEXT NOT NULL CHECK (trace_status = 'error'),
+  trace_started_at_ns INTEGER NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('open')),
+  reason TEXT NOT NULL,
+  created_by TEXT NOT NULL,
+  created_at_ns INTEGER NOT NULL,
+  idempotency_key TEXT NOT NULL,
+  PRIMARY KEY (workspace_id, id),
+  UNIQUE (workspace_id, idempotency_key)
+);
 CREATE INDEX IF NOT EXISTS _monitor_incidents_recent ON _monitor_incidents(workspace_id, updated_at_ns DESC);
 CREATE INDEX IF NOT EXISTS _monitor_maintenance_recent ON _monitor_maintenance_windows(workspace_id, created_at_ns DESC);
+CREATE INDEX IF NOT EXISTS _monitor_trace_feedback_recent ON _monitor_trace_feedback(workspace_id, created_at_ns DESC);
+CREATE INDEX IF NOT EXISTS _monitor_evaluation_cases_recent ON _monitor_evaluation_cases(workspace_id, created_at_ns DESC);
 `
 
 type Store struct{ db *sql.DB }

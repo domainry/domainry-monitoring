@@ -2,6 +2,8 @@ package tempo
 
 import (
 	"bytes"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"sort"
@@ -15,7 +17,7 @@ import (
 
 var safeSpanAttributes = map[string]struct{}{
 	"domainry.owner": {}, "domainry.module": {}, "domainry.operation.key": {}, "domainry.operation.kind": {}, "domainry.span.kind": {}, "domainry.outcome": {}, "domainry.execution_id": {}, "domainry.content.reference": {}, "domainry.step": {},
-	"domainry.error.code": {}, "domainry.error.kind": {}, "domainry.attempt": {}, "domainry.queue.wait_ms": {}, "domainry.job.operation": {}, "domainry.checkpoint": {}, "domainry.total": {}, "domainry.tool.name": {}, "domainry.finish_reason": {}, "domainry.evaluation.summary": {},
+	"domainry.error.code": {}, "domainry.error.kind": {}, "domainry.attempt": {}, "domainry.queue.wait_ms": {}, "domainry.job.operation": {}, "domainry.checkpoint": {}, "domainry.total": {}, "domainry.tool.name": {}, "domainry.finish_reason": {}, "domainry.evaluation.summary": {}, "domainry.thread_id": {},
 	"domainry.gen_ai.first_token_ms": {}, "domainry.gen_ai.cost": {}, "gen_ai.system": {}, "gen_ai.operation.name": {}, "gen_ai.request.model": {}, "gen_ai.response.model": {}, "gen_ai.usage.input_tokens": {}, "gen_ai.usage.output_tokens": {}, "gen_ai.usage.total_tokens": {}, "gen_ai.usage.cost_usd": {},
 	"http.request.method": {}, "http.route": {}, "http.response.status_code": {}, "server.address": {}, "server.port": {},
 	"db.system.name": {}, "messaging.system": {}, "messaging.operation.type": {}, "dependency.name": {}, "dependency.operation": {}, "error.type": {},
@@ -37,7 +39,9 @@ func projectTrace(traceID string, response traceResponse) (monitoring.ExecutionT
 		}
 		for _, scope := range batch.ScopeSpans {
 			for _, raw := range scope.Spans {
-				if strings.ToLower(raw.TraceID) != traceID || !spanID(raw.SpanID) {
+				rawTraceID := normalizedOTLPID(raw.TraceID, 16)
+				rawSpanID := normalizedOTLPID(raw.SpanID, 8)
+				if rawTraceID != traceID || rawSpanID == "" {
 					continue
 				}
 				started, ended := parseInt64(raw.StartTimeUnixNano), parseInt64(raw.EndTimeUnixNano)
@@ -46,7 +50,7 @@ func projectTrace(traceID string, response traceResponse) (monitoring.ExecutionT
 				}
 				attributes := allowedAttributes(raw.Attributes)
 				span := monitoring.ExecutionSpan{
-					SpanID: strings.ToLower(raw.SpanID), ParentSpanID: strings.ToLower(raw.ParentSpanID), Service: service,
+					SpanID: rawSpanID, ParentSpanID: normalizedOTLPID(raw.ParentSpanID, 8), Service: service,
 					Owner: stringValue(attributes["domainry.owner"]), Module: stringValue(attributes["domainry.module"]),
 					Name: boundedText(raw.Name, 256), Kind: normalizedKind(raw.Kind), Status: wireStatus(raw.Status.Code),
 					StartedAt: time.Unix(0, started).UTC(), DurationMillis: float64(ended-started) / float64(time.Millisecond), Attributes: attributes,
@@ -60,14 +64,14 @@ func projectTrace(traceID string, response traceResponse) (monitoring.ExecutionT
 					endNano = ended
 				}
 				for _, rawLink := range raw.Links {
-					linkedTrace := strings.ToLower(rawLink.TraceID)
-					if !traceIDPattern.MatchString(linkedTrace) {
+					linkedTrace := normalizedOTLPID(rawLink.TraceID, 16)
+					if linkedTrace == "" {
 						continue
 					}
 					linkAttributes := allowedAttributes(rawLink.Attributes)
 					link := monitoring.ExecutionLink{SourceSpanID: span.SpanID, TraceID: linkedTrace, ExecutionID: stringValue(linkAttributes["domainry.execution_id"])}
-					if spanID(rawLink.SpanID) {
-						link.SpanID = strings.ToLower(rawLink.SpanID)
+					if linkedSpan := normalizedOTLPID(rawLink.SpanID, 8); linkedSpan != "" {
+						link.SpanID = linkedSpan
 					}
 					links = append(links, link)
 				}
@@ -295,7 +299,18 @@ func parseInt64(value string) int64 {
 	return parsed
 }
 
-func spanID(value string) bool {
-	value = strings.ToLower(strings.TrimSpace(value))
-	return len(value) == 16 && traceIDPattern.MatchString(value)
+func normalizedOTLPID(value string, byteLength int) string {
+	value = strings.TrimSpace(value)
+	hexLength := byteLength * 2
+	if len(value) == hexLength {
+		normalized := strings.ToLower(value)
+		if traceIDPattern.MatchString(normalized) {
+			return normalized
+		}
+	}
+	decoded, err := base64.StdEncoding.DecodeString(value)
+	if err != nil || len(decoded) != byteLength {
+		return ""
+	}
+	return hex.EncodeToString(decoded)
 }

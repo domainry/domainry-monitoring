@@ -28,6 +28,16 @@ type operatorSilencer struct {
 	deleted int
 }
 
+type curationTraceReader struct{ now time.Time }
+
+func (reader curationTraceReader) Search(context.Context, monitoring.TraceSearch) (monitoring.TraceSearchResult, error) {
+	return monitoring.TraceSearchResult{}, nil
+}
+
+func (reader curationTraceReader) Trace(_ context.Context, traceID string, _, _ time.Time) (monitoring.ExecutionTrace, error) {
+	return monitoring.ExecutionTrace{TraceID: traceID, StartedAt: reader.now.Add(-time.Minute), Status: monitoring.TraceStatusError, Spans: []monitoring.ExecutionSpan{{SpanID: "0123456789abcdef", Owner: "agent", Service: "domainry-agent", StartedAt: reader.now.Add(-time.Minute), Attributes: map[string]any{"domainry.owner": "agent", "domainry.execution_id": "execution-42", "domainry.thread_id": "agentthread_42"}}}}, nil
+}
+
 func (silencer *operatorSilencer) Ensure(context.Context, monitoring.MaintenanceWindow) (string, error) {
 	silencer.ensured++
 	return "silence-1", nil
@@ -127,5 +137,65 @@ func TestOperatorStateCannotBeEnabledInLocalReadOnlyMode(t *testing.T) {
 	operators, _, _ := testOperatorService(t, time.Now().UTC())
 	if _, err := New(Options{Queries: productQueries(t), Operators: operators, AllowUnauthenticatedRead: true}); err == nil {
 		t.Fatal("unauthenticated local mode accepted operator state")
+	}
+}
+
+func TestTraceCurationRoutesUseSeparateExactManagePermissions(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	database, err := sql.Open("sqlite", "file:"+filepath.Join(t.TempDir(), "curation.db")+"?_pragma=foreign_keys(ON)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	database.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = database.Close() })
+	repository, err := operatorstate.New(database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = repository.Initialize(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	curation, err := monitoring.NewTraceCurationService(repository, curationTraceReader{now: now}, func() time.Time { return now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler, err := New(Options{Queries: productQueries(t), TraceCuration: curation, ProductGuard: testProductGuard(map[string]bool{
+		monitoring.PermissionTraceRead: true, monitoring.PermissionTraceFeedbackManage: true, monitoring.PermissionEvaluationCaseManage: true,
+	})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	traceID := "0123456789abcdef0123456789abcdef"
+	for _, mutation := range []struct{ path, key, body string }{
+		{path: "/api/monitoring/v2/trace-feedback", key: "feedback-1", body: `{"trace_id":"` + traceID + `","rating":"negative","note":"regression"}`},
+		{path: "/api/monitoring/v2/evaluation-cases", key: "case-1", body: `{"trace_id":"` + traceID + `","reason":"cover this failure"}`},
+	} {
+		request := httptest.NewRequest(http.MethodPost, mutation.path, bytes.NewBufferString(mutation.body))
+		request.Header.Set("Authorization", "Bearer user-session")
+		request.Header.Set("Idempotency-Key", mutation.key)
+		response := httptest.NewRecorder()
+		handler.Routes().ServeHTTP(response, request)
+		if response.Code != http.StatusOK || strings.Contains(response.Body.String(), "prompt") {
+			t.Fatalf("path=%s status=%d body=%s", mutation.path, response.Code, response.Body.String())
+		}
+	}
+	request := httptest.NewRequest(http.MethodGet, "/api/monitoring/v2/trace-curation", nil)
+	request.Header.Set("Authorization", "Bearer user-session")
+	response := httptest.NewRecorder()
+	handler.Routes().ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"management_enabled":true`) || !strings.Contains(response.Body.String(), `"quality_trend":[`) || !strings.Contains(response.Body.String(), `"evaluation_cases":[`) {
+		t.Fatalf("snapshot status=%d body=%s", response.Code, response.Body.String())
+	}
+	denied, err := New(Options{Queries: productQueries(t), TraceCuration: curation, ProductGuard: testProductGuard(map[string]bool{monitoring.PermissionTraceRead: true, monitoring.PermissionTraceFeedbackManage: true})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request = httptest.NewRequest(http.MethodPost, "/api/monitoring/v2/evaluation-cases", bytes.NewBufferString(`{"trace_id":"`+traceID+`","reason":"denied"}`))
+	request.Header.Set("Authorization", "Bearer user-session")
+	request.Header.Set("Idempotency-Key", "case-2")
+	response = httptest.NewRecorder()
+	denied.Routes().ServeHTTP(response, request)
+	if response.Code != http.StatusForbidden {
+		t.Fatalf("denied status=%d body=%s", response.Code, response.Body.String())
 	}
 }

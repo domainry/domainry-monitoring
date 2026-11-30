@@ -33,6 +33,7 @@ func (stub alertReaderStub) Active(context.Context) ([]AlertView, error) {
 
 type traceReaderStub struct {
 	result TraceSearchResult
+	traces map[string]ExecutionTrace
 	err    error
 }
 
@@ -47,6 +48,16 @@ func (stub logReaderStub) TraceLogs(context.Context, string, time.Time, time.Tim
 
 func (stub traceReaderStub) Search(context.Context, TraceSearch) (TraceSearchResult, error) {
 	return stub.result, stub.err
+}
+
+func (stub traceReaderStub) Trace(_ context.Context, traceID string, _, _ time.Time) (ExecutionTrace, error) {
+	if stub.err != nil {
+		return ExecutionTrace{}, stub.err
+	}
+	if trace, found := stub.traces[traceID]; found {
+		return trace, nil
+	}
+	return ExecutionTrace{}, errors.New("trace not found")
 }
 
 type linkBuilderStub struct{}
@@ -96,6 +107,41 @@ func TestQueryServiceBuildsCapacityAndTraceLinks(t *testing.T) {
 	logs, err := service.TraceLogs(context.Background(), "0123456789abcdef0123456789abcdef", now.Add(-time.Minute), now, 10)
 	if err != nil || len(logs) != 1 {
 		t.Fatalf("logs=%#v err=%v", logs, err)
+	}
+}
+
+func TestTraceComparisonAndExecutionTimelineKeepIncompleteModelFactsUnknown(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	leftID := "0123456789abcdef0123456789abcdef"
+	rightID := "abcdef0123456789abcdef0123456789"
+	model := func(id string, input, output any, cost any) ExecutionTrace {
+		return ExecutionTrace{TraceID: id, StartedAt: now, EndedAt: now.Add(time.Second), DurationMillis: 1000, Status: TraceStatusOK, Spans: []ExecutionSpan{
+			{SpanID: "0000000000000001", Service: "domainry-agent", Owner: "agent", StartedAt: now, DurationMillis: 1000, Attributes: map[string]any{"domainry.owner": "agent", "domainry.execution_id": "execution-42", "domainry.thread_id": "agentthread_0123456789abcdef", "domainry.operation.key": "agent.run"}},
+			{SpanID: "0000000000000002", Service: "domainry-agent", Owner: "agent", StartedAt: now.Add(time.Millisecond), DurationMillis: 500, Attributes: map[string]any{"domainry.span.kind": "model", "gen_ai.request.model": "gpt-test", "gen_ai.usage.input_tokens": input, "gen_ai.usage.output_tokens": output, "gen_ai.usage.total_tokens": int64(48), "gen_ai.usage.cost_usd": cost, "domainry.gen_ai.first_token_ms": 120.0}},
+			{SpanID: "0000000000000003", Service: "domainry-agent", Owner: "agent", StartedAt: now.Add(2 * time.Millisecond), DurationMillis: 100, Attributes: map[string]any{"domainry.span.kind": "tool", "domainry.tool.name": "search"}},
+		}}
+	}
+	reader := traceReaderStub{
+		result: TraceSearchResult{Traces: []TraceSummary{{TraceID: leftID, StartedAt: now, DurationMillis: 1000, DurationKnown: true}, {TraceID: rightID, StartedAt: now, DurationMillis: 1000, DurationKnown: true}}},
+		traces: map[string]ExecutionTrace{leftID: model(leftID, int64(41), int64(7), .002), rightID: model(rightID, int64(40), nil, .001)},
+	}
+	service, err := NewQueryService(QueryDependencies{Metrics: metricReaderStub{}, Alerts: alertReaderStub{}, Traces: reader, Logs: logReaderStub{}, Links: linkBuilderStub{}, Now: func() time.Time { return now }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	comparison, err := service.CompareTraces(t.Context(), leftID, rightID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if comparison.Left.TotalTokens == nil || *comparison.Left.TotalTokens != 48 || comparison.Right.OutputTokens != nil || comparison.Delta.OutputTokens != nil || comparison.Right.ToolCallCount != 1 || len(comparison.Right.ToolSequence) != 1 {
+		t.Fatalf("comparison=%#v", comparison)
+	}
+	timeline, err := service.ExecutionTimeline(t.Context(), TraceSearch{Start: now.Add(-time.Hour), End: now, Limit: 20, ThreadID: "agentthread_0123456789abcdef"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if timeline.TraceCount != 2 || timeline.ErrorCount != 0 || timeline.TotalTokens == nil || *timeline.TotalTokens != 96 || timeline.OutputTokens != nil || timeline.Availability != SignalAvailable {
+		t.Fatalf("timeline=%#v", timeline)
 	}
 }
 
