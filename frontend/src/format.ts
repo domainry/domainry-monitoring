@@ -40,6 +40,7 @@ export function formatDuration(milliseconds?: number) {
 
 export function formatSeconds(seconds?: number) {
   if (seconds === undefined || !Number.isFinite(seconds)) return "未知"
+  if (seconds === 0) return "0s"
   return formatDuration(seconds * 1000)
 }
 

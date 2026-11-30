@@ -29,8 +29,13 @@ const (
 	MetricOwnerCapacityExhaustionETA  MetricQueryKey = "owner_capacity_exhaustion_eta"
 	MetricRequestErrorRatio           MetricQueryKey = "request_error_ratio"
 	MetricRequestLatencyP95           MetricQueryKey = "request_latency_p95"
+	MetricQueueAvailability           MetricQueryKey = "queue_availability"
+	MetricQueueState                  MetricQueryKey = "queue_state"
 	MetricQueueDepth                  MetricQueryKey = "queue_depth"
 	MetricQueueOldestAge              MetricQueryKey = "queue_oldest_age"
+	MetricQueueArrivalRate            MetricQueryKey = "queue_arrival_rate"
+	MetricQueueCompletionRate         MetricQueryKey = "queue_completion_rate"
+	MetricQueueDrainETA               MetricQueryKey = "queue_drain_eta"
 )
 
 type MetricSample struct {

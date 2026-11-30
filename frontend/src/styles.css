@@ -136,6 +136,7 @@ svg { width: 17px; height: 17px; stroke-width: 1.8; }
 .compact-capacity dt { color: hsl(var(--muted)); font-size: 8px; }
 .compact-capacity dd { overflow: hidden; margin: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; font-weight: 650; text-overflow: ellipsis; }
 .overview-alerts, .overview-traces { min-height: 288px; }
+.overview-queues { grid-column: 1 / -1; overflow: hidden; }
 .overview-pipeline { grid-column: 1 / -1; }
 
 .status-pill { display: inline-flex; width: fit-content; align-items: center; gap: 5px; padding: 3px 7px; border: 1px solid hsl(var(--unknown) / .22); border-radius: 99px; background: hsl(var(--unknown-soft)); color: hsl(var(--unknown)); font-size: 8px; font-weight: 700; white-space: nowrap; }
@@ -249,6 +250,28 @@ svg { width: 17px; height: 17px; stroke-width: 1.8; }
 .capacity-card > footer a { display: inline-flex; align-items: center; gap: 3px; font-size: 8px; font-weight: 650; white-space: nowrap; }
 .capacity-card > footer svg { width: 11px; height: 11px; }
 
+.queue-page { display: grid; gap: 15px; }
+.queue-table { overflow: hidden; }
+.queue-list { display: grid; }
+.queue-head, .queue-row { display: grid; grid-template-columns: minmax(190px, 1.45fr) .7fr .45fr 1fr .65fr .65fr .55fr; gap: 12px; align-items: center; min-height: 54px; padding: 0 16px; }
+.queue-head { min-height: 36px; background: hsl(var(--surface-muted)); color: hsl(var(--muted)); font-size: 8px; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; }
+.queue-row { border-top: 1px solid hsl(var(--border)); border-left: 3px solid hsl(var(--normal)); font-size: 9px; }
+.queue-row[data-tone="warning"] { border-left-color: hsl(var(--warning)); }
+.queue-row[data-tone="critical"] { border-left-color: hsl(var(--critical)); }
+.queue-row[data-tone="unknown"] { border-left-color: hsl(var(--unknown)); }
+.queue-owner { display: flex; min-width: 0; align-items: center; gap: 9px; }
+.queue-owner > span:last-child { display: grid; min-width: 0; gap: 2px; }
+.queue-owner strong, .queue-owner small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.queue-owner small { color: hsl(var(--muted)); font-size: 8px; }
+.queue-depth { font-size: 15px; }
+.queue-flow { display: grid; gap: 2px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.queue-flow strong { color: hsl(var(--foreground)); font-size: 9px; }
+.queue-flow small { color: hsl(var(--muted)); font-size: 8px; }
+.queue-actions { display: flex; gap: 8px; }
+.queue-actions a { font-size: 8px; font-weight: 700; }
+.queue-list.is-compact .queue-head { display: none; }
+.queue-list.is-compact .queue-row:first-child { border-top: 0; }
+
 .owner-table { overflow: hidden; }
 .table-head, .table-row { display: grid; grid-template-columns: minmax(180px, 1.4fr) .6fr .8fr .8fr .7fr; gap: 15px; align-items: center; min-height: 48px; padding: 0 17px; }
 .table-head { min-height: 36px; background: hsl(var(--surface-muted)); color: hsl(var(--muted)); font-size: 8px; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; }
@@ -315,6 +338,8 @@ svg { width: 17px; height: 17px; stroke-width: 1.8; }
   .overview-grid { grid-template-columns: 1fr; }
   .overview-alerts, .overview-traces, .overview-pipeline, .capacity-summary-section { grid-column: auto; }
   .capacity-cards { grid-template-columns: 1fr; }
+  .queue-head, .queue-row { grid-template-columns: minmax(170px, 1.4fr) .75fr .45fr 1fr .65fr; }
+  .queue-head > *:nth-child(6), .queue-head > *:nth-child(7), .queue-row > *:nth-child(6), .queue-row > *:nth-child(7) { display: none; }
   .trace-filter { grid-template-columns: repeat(2, 1fr); }
   .trace-filter .primary-button { min-height: 34px; }
   .pipeline-flow { grid-template-columns: 1fr; }
@@ -349,6 +374,9 @@ svg { width: 17px; height: 17px; stroke-width: 1.8; }
   .capacity-evidence > div:nth-child(3n+1) { border-left: 1px solid hsl(var(--border)); }
   .capacity-evidence > div:nth-child(2n+1) { border-left: 0; }
   .capacity-card > footer { grid-template-columns: 1fr; }
+  .queue-head { display: none; }
+  .queue-row { grid-template-columns: 1fr auto; gap: 8px; padding: 11px 12px; }
+  .queue-row > *:nth-child(n+3) { display: none; }
   .table-head { display: none; }
   .table-row { grid-template-columns: 1fr auto; gap: 8px; padding: 12px 14px; }
   .table-row > *:nth-child(2), .table-row > *:nth-child(4) { display: none; }

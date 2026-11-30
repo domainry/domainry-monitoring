@@ -4,6 +4,7 @@ import type {
   OwnerInventory,
   Overview,
   PipelineSnapshot,
+  QueueSnapshot,
   TraceFilters,
   TraceSearchResult,
 } from "./types"
@@ -49,6 +50,10 @@ export function readCapacity(signal?: AbortSignal) {
 
 export function readServices(signal?: AbortSignal) {
   return request<OwnerInventory>("/api/monitoring/v2/services", signal)
+}
+
+export function readQueues(signal?: AbortSignal) {
+  return request<QueueSnapshot>("/api/monitoring/v2/queues", signal)
 }
 
 export function readAlerts(signal?: AbortSignal) {

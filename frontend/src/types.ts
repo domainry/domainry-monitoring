@@ -1,6 +1,7 @@
 export type Availability = "available" | "unknown" | "stale" | "not_configured"
 export type Severity = "normal" | "warning" | "critical" | "unknown"
 export type TraceStatus = "ok" | "error" | "unknown"
+export type QueueState = "converging" | "stable" | "growing" | "not_converging" | "unknown"
 
 export interface CapacityEvidence {
   key: string
@@ -36,6 +37,26 @@ export interface OwnerSummary {
 export interface OwnerInventory {
   generated_at: string
   items: OwnerSummary[]
+}
+
+export interface QueueEvidence {
+  key: string
+  owner: string
+  service?: string
+  module?: string
+  availability: Availability
+  observed_at?: string
+  depth?: number
+  oldest_age_seconds?: number
+  arrival_rate?: number
+  completion_rate?: number
+  drain_eta_seconds?: number
+  state: QueueState
+}
+
+export interface QueueSnapshot {
+  generated_at: string
+  queues: QueueEvidence[]
 }
 
 export interface PipelineSnapshot {
@@ -84,6 +105,7 @@ export interface Overview {
   root_cause: string
   impact: string
   capacities: Diagnosis[]
+  queues: QueueEvidence[]
   active_alerts: AlertView[]
   failed_traces: TraceSummary[]
   pipeline: PipelineSignal[]

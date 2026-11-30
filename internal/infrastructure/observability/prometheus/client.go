@@ -57,8 +57,13 @@ var queryCatalog = map[monitoring.MetricQueryKey]string{
       / clamp_min(sum by (service_name) (rate(domainry_runtime_http_requests_total[5m])), 0.001)`,
 	monitoring.MetricRequestLatencyP95: `histogram_quantile(0.95,
       sum by (service_name, le) (rate(domainry_runtime_http_request_duration_seconds_bucket[5m])))`,
-	monitoring.MetricQueueDepth:     `domainry_owner_queue_depth`,
-	monitoring.MetricQueueOldestAge: `domainry_owner_queue_oldest_age_seconds`,
+	monitoring.MetricQueueAvailability:   `domainry_owner_signal_availability{kind="queue"}`,
+	monitoring.MetricQueueState:          `domainry_owner_queue_state`,
+	monitoring.MetricQueueDepth:          `domainry_owner_queue_depth`,
+	monitoring.MetricQueueOldestAge:      `domainry_owner_queue_oldest_age_seconds`,
+	monitoring.MetricQueueArrivalRate:    `domainry_owner_queue_arrival_rate`,
+	monitoring.MetricQueueCompletionRate: `domainry_owner_queue_completion_rate`,
+	monitoring.MetricQueueDrainETA:       `domainry_owner_queue_drain_eta_seconds`,
 }
 
 type Config struct {

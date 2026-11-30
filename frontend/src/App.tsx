@@ -4,22 +4,23 @@ import {
   CircleGauge, DatabaseZap, ExternalLink, Gauge, GitBranch, HardDrive, LayoutDashboard,
   Menu, Network, RefreshCw, Search, ServerCog, ShieldAlert, TimerReset, X,
 } from "lucide-react"
-import { MonitorAPIError, readAlerts, readCapacity, readOverview, readPipeline, readServices, readTraceLink, searchTraces } from "./api"
+import { MonitorAPIError, readAlerts, readCapacity, readOverview, readPipeline, readQueues, readServices, readTraceLink, searchTraces } from "./api"
 import {
   availabilityLabel, formatBytes, formatDateTime, formatDuration, formatNumber, formatSeconds,
   severityLabel, toneForStatus, traceStatusLabel,
 } from "./format"
 import type {
-  AlertView, CapacityEvidence, Diagnosis, OwnerInventory, Overview, PipelineSignal, PipelineSnapshot, TraceFilters,
+  AlertView, CapacityEvidence, Diagnosis, OwnerInventory, Overview, PipelineSignal, PipelineSnapshot, QueueEvidence, QueueSnapshot, TraceFilters,
   TraceSearchResult, TraceSummary,
 } from "./types"
 import { useResource, type ResourceState } from "./use-resource"
 
-type RouteKey = "overview" | "capacity" | "services" | "alerts" | "traces" | "pipeline"
+type RouteKey = "overview" | "capacity" | "queues" | "services" | "alerts" | "traces" | "pipeline"
 
 const routes: Array<{ key: RouteKey; label: string; description: string; icon: typeof Activity }> = [
   { key: "overview", label: "运维总览", description: "结论、根因与影响", icon: LayoutDashboard },
   { key: "capacity", label: "容量与余量", description: "当前、上限与 ETA", icon: Gauge },
+  { key: "queues", label: "队列与积压", description: "流入、流出与排空", icon: GitBranch },
   { key: "services", label: "服务与 Owner", description: "收敛所有 Domainry 模块", icon: Boxes },
   { key: "alerts", label: "告警与 Runbook", description: "统一触发与处置证据", icon: BellRing },
   { key: "traces", label: "Trace 与日志", description: "Grafana Tempo 深入分析", icon: GitBranch },
@@ -29,6 +30,7 @@ const routes: Array<{ key: RouteKey; label: string; description: string; icon: t
 const pageTitles: Record<RouteKey, { kicker: string; title: string; description: string }> = {
   overview: { kicker: "Operations", title: "运维总览", description: "先看结论，再下钻容量、告警和 Trace 证据。" },
   capacity: { kicker: "Capacity", title: "容量与余量", description: "统一展示 current / limit / headroom、利用率和耗尽或排空时间。" },
+  queues: { kicker: "Queues", title: "队列与积压", description: "统一展示 backlog、最老等待、流入/完成速率、收敛状态和排空时间。" },
   services: { kicker: "Owners", title: "服务与 Owner", description: "所有 Domainry 模块的观测统一收敛，但状态仍由 Owner 权威提供。" },
   alerts: { kicker: "Incidents", title: "告警与 Runbook", description: "告警规则、通知和恢复证据由 Monitor 统一拥有。" },
   traces: { kicker: "Tracing", title: "Trace 与日志", description: "Monitor 给出业务诊断入口，完整树、瀑布和 Span 详情复用 Grafana Tempo。" },
@@ -169,6 +171,10 @@ function OverviewContent({ value }: { value: Overview }) {
       <SectionHeader kicker="Capacity" title="最需要关注的容量边界" action={<button className="text-button" onClick={() => navigate("capacity")}>查看全部 <ChevronRight /></button>} />
       {value.capacities.length === 0 ? <EmptyState title="还没有容量观测" description="Owner 接入 typed capacity 后会在这里显示 current / limit / headroom。" /> : <div className="capacity-strip">{value.capacities.slice(0, 4).map((item) => <CompactCapacity key={`${item.evidence.owner}:${item.evidence.key}`} diagnosis={item} />)}</div>}
     </section>
+    <section className="surface overview-queues">
+      <SectionHeader kicker="Queues" title="积压与收敛状态" action={<button className="text-button" onClick={() => navigate("queues")}>查看全部 <ChevronRight /></button>} />
+      <QueueList queues={value.queues.slice(0, 5)} compact />
+    </section>
     <section className="surface overview-alerts">
       <SectionHeader kicker="Alerts" title="活跃告警" action={<button className="text-button" onClick={() => navigate("alerts")}>告警中心 <ChevronRight /></button>} />
       {value.active_alerts.length === 0 ? <EmptyState compact title="没有活跃告警" description="Monitor 仍会持续检查采集链路与通知闭环。" /> : <AlertList alerts={value.active_alerts.slice(0, 5)} />}
@@ -233,13 +239,60 @@ function CapacityCard({ diagnosis }: { diagnosis: Diagnosis }) {
   </article>
 }
 
+const queueStateLabel: Record<QueueEvidence["state"], string> = {
+  converging: "正在收敛",
+  stable: "稳定",
+  growing: "持续增长",
+  not_converging: "无法收敛",
+  unknown: "未知",
+}
+
+function queueTone(queue: QueueEvidence): string {
+  if (queue.availability !== "available" || queue.state === "unknown") return "unknown"
+  if (queue.state === "not_converging") return "critical"
+  if (queue.state === "growing") return "warning"
+  return "normal"
+}
+
+function formatRate(value?: number) {
+  return value === undefined ? "未知" : `${formatNumber(value)} /s`
+}
+
+function QueueList({ queues, compact = false }: { queues: QueueEvidence[]; compact?: boolean }) {
+  if (queues.length === 0) return <EmptyState compact title="当前没有队列观测" description="Owner 发布 typed queue 后会显示积压、流速和排空时间。" />
+  return <div className={`queue-list ${compact ? "is-compact" : ""}`}>
+    <div className="queue-head"><span>Owner / 队列</span><span>状态</span><span>积压</span><span>流入 / 完成</span><span>最老等待</span><span>预计排空</span><span>证据</span></div>
+    {queues.map((queue) => <div className="queue-row" data-tone={queueTone(queue)} key={`${queue.owner}:${queue.service ?? queue.module}:${queue.key}`}>
+      <span className="queue-owner"><span className="owner-avatar">{queue.owner.slice(0, 2).toUpperCase()}</span><span><strong>{queue.key}</strong><small>{queue.owner} · {queue.service ?? queue.module ?? "unknown service"}</small></span></span>
+      <StatusPill tone={queueTone(queue)}>{queue.availability === "available" ? queueStateLabel[queue.state] : availabilityLabel[queue.availability]}</StatusPill>
+      <strong className="mono-data queue-depth">{formatNumber(queue.depth)}</strong>
+      <span className="queue-flow"><strong>{formatRate(queue.arrival_rate)}</strong><small>{formatRate(queue.completion_rate)}</small></span>
+      <span className="mono-data">{formatSeconds(queue.oldest_age_seconds)}</span>
+      <span className="mono-data">{formatSeconds(queue.drain_eta_seconds)}</span>
+      <span className="queue-actions"><MonitorLink route="capacity" filters={{ owner: queue.owner }}>容量</MonitorLink><MonitorLink route="traces" filters={{ owner: queue.owner, service: queue.service }}>Trace</MonitorLink></span>
+    </div>)}
+  </div>
+}
+
+function QueuesPage({ state, reload }: { state: ResourceState<QueueSnapshot>; reload: () => void }) {
+  const owner = currentQuery("owner")
+  const key = currentQuery("key")
+  return <StateSurface state={state} title="队列证据" onRetry={reload}>{(value) => {
+    const queues = value.queues.filter((queue) => (!owner || queue.owner === owner) && (!key || queue.key === key))
+    return <div className="queue-page">
+      <section className="capacity-intro surface"><div><span className="section-kicker">FLOW CONTRACT</span><h2>积压必须同时回答“进来多快、完成多快、多久排空”</h2><p>无法收敛、缺测和未配置都会明确显示；没有速率证据时绝不伪造 ETA。</p></div><div className="filter-stack"><ActiveFilter owner={owner} onClear={() => navigate("queues")} /><div className="freshness-stamp"><TimerReset /><span><small>最近生成</small><strong>{formatDateTime(value.generated_at)}</strong></span></div></div></section>
+      {queues.length === 0 ? <EmptyState title={owner ? `Owner ${owner} 暂无匹配队列` : "还没有队列观测"} description="检查 Owner Provider 是否发布 typed queue，或清除当前筛选条件。" /> : <section className="surface queue-table"><QueueList queues={queues} /></section>}
+    </div>
+  }}</StateSurface>
+}
+
 function ServicesPage({ state, reload }: { state: ResourceState<OwnerInventory>; reload: () => void }) {
   const owner = currentQuery("owner")
   return <StateSurface state={state} title="Owner 观测" onRetry={reload}>{(value) => {
     const items = value.items.filter((item) => !owner || item.owner === owner)
     return <section className="surface owner-table"><SectionHeader kicker="OWNER REGISTRY" title={owner ? `Owner 详情 · ${owner}` : "观测责任边界"} action={<ActiveFilter owner={owner} onClear={() => navigate("services")} />} /><div className="table-head"><span>Owner / Service</span><span>容量 / 队列</span><span>最严重状态</span><span>观测完整度</span><span>证据互链</span></div>{items.map((item) => {
       const signalCount = item.capacity_count + item.queue_count
-      return <div className="table-row" key={`${item.key}:${item.owner}`}><span className="owner-cell"><span className="owner-avatar">{item.owner.slice(0, 2).toUpperCase()}</span><span><strong>{item.owner}</strong><small>{item.service || item.module || item.key}</small></span></span><span className="mono-data">{item.capacity_count} / {item.queue_count}</span><span><StatusPill tone={item.severity}>{severityLabel[item.severity]}</StatusPill></span><span className="mono-data">{item.available_count} / {signalCount}</span><span className="owner-actions"><MonitorLink route="capacity" filters={{ owner: item.owner }}>容量</MonitorLink><MonitorLink route="alerts" filters={{ owner: item.owner }}>告警</MonitorLink><MonitorLink route="traces" filters={{ owner: item.owner, service: item.service }}>Trace</MonitorLink></span></div>
+      return <div className="table-row" key={`${item.key}:${item.owner}`}><span className="owner-cell"><span className="owner-avatar">{item.owner.slice(0, 2).toUpperCase()}</span><span><strong>{item.owner}</strong><small>{item.service || item.module || item.key}</small></span></span><span className="mono-data">{item.capacity_count} / {item.queue_count}</span><span><StatusPill tone={item.severity}>{severityLabel[item.severity]}</StatusPill></span><span className="mono-data">{item.available_count} / {signalCount}</span><span className="owner-actions"><MonitorLink route="capacity" filters={{ owner: item.owner }}>容量</MonitorLink><MonitorLink route="queues" filters={{ owner: item.owner }}>队列</MonitorLink><MonitorLink route="alerts" filters={{ owner: item.owner }}>告警</MonitorLink><MonitorLink route="traces" filters={{ owner: item.owner, service: item.service }}>Trace</MonitorLink></span></div>
     })}{items.length === 0 ? <EmptyState title={owner ? `未找到 Owner ${owner}` : "还没有 Owner Provider"} description={owner ? "该 Owner 尚未通过 Provider Registry 返回观测证据。" : "Provider Registry 接入后，这里按 Owner 展示可用性和边界完整度。"} /> : null}</section>
   }}</StateSurface>
 }
@@ -340,22 +393,26 @@ export default function App() {
   const capacityLoader = useCallback((signal: AbortSignal) => readCapacity(signal), [])
   const alertsLoader = useCallback((signal: AbortSignal) => readAlerts(signal), [])
   const servicesLoader = useCallback((signal: AbortSignal) => readServices(signal), [])
+  const queuesLoader = useCallback((signal: AbortSignal) => readQueues(signal), [])
   const pipelineLoader = useCallback((signal: AbortSignal) => readPipeline(signal), [])
   const overview = useResource(overviewLoader, [])
   const capacity = useResource(capacityLoader, [])
   const alerts = useResource(alertsLoader, [])
   const services = useResource(servicesLoader, [])
+  const queues = useResource(queuesLoader, [])
   const pipeline = useResource(pipelineLoader, [])
   const active = useMemo(() => {
     if (route === "capacity") return capacity
+    if (route === "queues") return queues
     if (route === "alerts") return alerts
     if (route === "services") return services
     if (route === "pipeline") return pipeline
     return overview
-  }, [alerts, capacity, overview, pipeline, route, services])
+  }, [alerts, capacity, overview, pipeline, queues, route, services])
   return <AppShell route={route} refreshing={active.state.kind === "loading"} onRefresh={active.reload}>
     {route === "overview" ? <OverviewPage {...overview} /> : null}
     {route === "capacity" ? <CapacityPage {...capacity} /> : null}
+    {route === "queues" ? <QueuesPage {...queues} /> : null}
     {route === "services" ? <ServicesPage {...services} /> : null}
     {route === "alerts" ? <AlertsPage {...alerts} /> : null}
     {route === "traces" ? <TracesPage key={locationKey} /> : null}

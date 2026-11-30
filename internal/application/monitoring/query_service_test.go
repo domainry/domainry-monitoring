@@ -3,6 +3,7 @@ package monitoring
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -53,6 +54,7 @@ func TestQueryServiceBuildsCapacityAndTraceLinks(t *testing.T) {
 	now := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
 	labels := map[string]string{"owner": "runtime", "module": "runtime", "service_name": "domainry-runtime", "instance": "runtime:8083"}
 	queueLabels := map[string]string{"owner": "scheduler", "module": "scheduler", "service_name": "domainry-runtime", "instance": "runtime:8083", "queue": "scheduler.pending"}
+	queueStateLabels := map[string]string{"owner": "scheduler", "module": "scheduler", "service_name": "domainry-runtime", "instance": "runtime:8083", "queue": "scheduler.pending", "state": "converging"}
 	metrics := metricReaderStub{results: map[MetricQueryKey]InstantMetricResult{
 		MetricProcessCapacityCurrent: {Samples: []MetricSample{{Labels: labels, ObservedAt: now, Value: 80}}},
 		MetricProcessCapacityLimit:   {Samples: []MetricSample{{Labels: labels, ObservedAt: now, Value: 100}}},
@@ -60,6 +62,10 @@ func TestQueryServiceBuildsCapacityAndTraceLinks(t *testing.T) {
 		MetricDatabasePoolLimit:      {Samples: []MetricSample{{Labels: labels, ObservedAt: now, Value: 20}}},
 		MetricQueueDepth:             {Samples: []MetricSample{{Labels: queueLabels, ObservedAt: now, Value: 12}}},
 		MetricQueueOldestAge:         {Samples: []MetricSample{{Labels: queueLabels, ObservedAt: now, Value: 35}}},
+		MetricQueueArrivalRate:       {Samples: []MetricSample{{Labels: queueLabels, ObservedAt: now, Value: 2}}},
+		MetricQueueCompletionRate:    {Samples: []MetricSample{{Labels: queueLabels, ObservedAt: now, Value: 5}}},
+		MetricQueueDrainETA:          {Samples: []MetricSample{{Labels: queueLabels, ObservedAt: now, Value: 4}}},
+		MetricQueueState:             {Samples: []MetricSample{{Labels: queueStateLabels, ObservedAt: now, Value: 1}}},
 	}}
 	service, err := NewQueryService(QueryDependencies{Metrics: metrics, Alerts: alertReaderStub{}, Traces: traceReaderStub{result: TraceSearchResult{Traces: []TraceSummary{{TraceID: "0123456789abcdef0123456789abcdef", StartedAt: now, DurationMillis: 12}}}}, Logs: logReaderStub{logs: []TraceLog{{Timestamp: now, Service: "domainry-runtime", Line: "failed"}}}, Links: linkBuilderStub{}, Now: func() time.Time { return now }})
 	if err != nil {
@@ -74,7 +80,7 @@ func TestQueryServiceBuildsCapacityAndTraceLinks(t *testing.T) {
 		t.Fatalf("traces=%#v err=%v", traces, err)
 	}
 	queues := service.Queues(context.Background())
-	if len(queues.Queues) != 1 || queues.Queues[0].Depth == nil || *queues.Queues[0].Depth != 12 || queues.Queues[0].OldestAgeSeconds == nil || *queues.Queues[0].OldestAgeSeconds != 35 {
+	if len(queues.Queues) != 1 || queues.Queues[0].Depth == nil || *queues.Queues[0].Depth != 12 || queues.Queues[0].OldestAgeSeconds == nil || *queues.Queues[0].OldestAgeSeconds != 35 || queues.Queues[0].ArrivalRate == nil || *queues.Queues[0].ArrivalRate != 2 || queues.Queues[0].CompletionRate == nil || *queues.Queues[0].CompletionRate != 5 || queues.Queues[0].DrainETASeconds == nil || *queues.Queues[0].DrainETASeconds != 4 || queues.Queues[0].State != QueueStateConverging {
 		t.Fatalf("queues=%#v", queues)
 	}
 	services := service.Services(context.Background())
@@ -119,6 +125,8 @@ func TestQueryServiceReadsTypedOwnerCapacityAndKeepsQueueKeysDistinct(t *testing
 	}
 	queueOne := map[string]string{"owner": "plane", "service_name": "domainry-plane", "instance": "plane:8283", "key": "bootstrap"}
 	queueTwo := map[string]string{"owner": "plane", "service_name": "domainry-plane", "instance": "plane:8283", "key": "delivery"}
+	queueOneState := map[string]string{"owner": "plane", "service_name": "domainry-plane", "instance": "plane:8283", "key": "bootstrap", "state": "growing"}
+	queueTwoState := map[string]string{"owner": "plane", "service_name": "domainry-plane", "instance": "plane:8283", "key": "delivery", "state": "stable"}
 	metrics := metricReaderStub{results: map[MetricQueryKey]InstantMetricResult{
 		MetricOwnerCapacityAvailability:   {Samples: []MetricSample{{Labels: availabilityLabels, ObservedAt: now, Value: 1}}},
 		MetricOwnerCapacityCurrent:        {Samples: []MetricSample{{Labels: capacityLabels, ObservedAt: now, Value: 96}}},
@@ -132,6 +140,10 @@ func TestQueryServiceReadsTypedOwnerCapacityAndKeepsQueueKeysDistinct(t *testing
 		MetricQueueOldestAge: {Samples: []MetricSample{
 			{Labels: queueOne, ObservedAt: now, Value: 10},
 			{Labels: queueTwo, ObservedAt: now, Value: 20},
+		}},
+		MetricQueueState: {Samples: []MetricSample{
+			{Labels: queueOneState, ObservedAt: now, Value: 1},
+			{Labels: queueTwoState, ObservedAt: now, Value: 1},
 		}},
 	}}
 	service, err := NewQueryService(QueryDependencies{Metrics: metrics, Alerts: alertReaderStub{}, Traces: traceReaderStub{}, Logs: logReaderStub{}, Links: linkBuilderStub{}, Now: func() time.Time { return now }})
@@ -150,13 +162,56 @@ func TestQueryServiceReadsTypedOwnerCapacityAndKeepsQueueKeysDistinct(t *testing
 		t.Fatalf("plane capacity=%#v", plane)
 	}
 	queues := service.Queues(context.Background())
-	if len(queues.Queues) != 2 || queues.Queues[0].Key != "bootstrap" || queues.Queues[1].Key != "delivery" {
+	if len(queues.Queues) != 2 || queues.Queues[0].Key != "bootstrap" || queues.Queues[0].State != QueueStateGrowing || queues.Queues[1].Key != "delivery" || queues.Queues[1].State != QueueStateStable {
 		t.Fatalf("queues=%#v", queues.Queues)
 	}
 	services := service.Services(context.Background())
 	for _, item := range services.Items {
-		if item.Owner == "plane" && (item.CapacityCount != 1 || item.QueueCount != 2 || item.AvailableCount != 3) {
+		if item.Owner == "plane" && (item.CapacityCount != 1 || item.QueueCount != 2 || item.AvailableCount != 3 || item.Severity != SeverityWarning) {
 			t.Fatalf("plane services item=%#v", item)
 		}
+	}
+}
+
+func TestQueryServicePreservesUnknownQueueAvailabilityAndState(t *testing.T) {
+	now := time.Date(2026, 11, 30, 6, 30, 0, 0, time.UTC)
+	availability := map[string]string{
+		"owner": "notification", "service_name": "domainry-notification", "instance": "notification:8098",
+		"kind": "queue", "key": "delivery", "availability": "unknown",
+	}
+	metrics := metricReaderStub{results: map[MetricQueryKey]InstantMetricResult{
+		MetricQueueAvailability: {Samples: []MetricSample{{Labels: availability, ObservedAt: now, Value: 1}}},
+	}}
+	service, err := NewQueryService(QueryDependencies{Metrics: metrics, Alerts: alertReaderStub{}, Traces: traceReaderStub{}, Logs: logReaderStub{}, Links: linkBuilderStub{}, Now: func() time.Time { return now }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	queues := service.Queues(context.Background())
+	if len(queues.Queues) != 1 || queues.Queues[0].Owner != "notification" || queues.Queues[0].Key != "delivery" || queues.Queues[0].Availability != SignalUnknown || queues.Queues[0].State != QueueStateUnknown || queues.Queues[0].Depth != nil {
+		t.Fatalf("queues=%#v", queues.Queues)
+	}
+}
+
+func TestOverviewPromotesGrowingQueueToWarning(t *testing.T) {
+	now := time.Date(2026, 11, 30, 6, 45, 0, 0, time.UTC)
+	labels := map[string]string{
+		"owner": "agent", "service_name": "domainry-agent", "instance": "agent:8095", "key": "task",
+	}
+	stateLabels := map[string]string{
+		"owner": "agent", "service_name": "domainry-agent", "instance": "agent:8095", "key": "task", "state": "growing",
+	}
+	metrics := metricReaderStub{results: map[MetricQueryKey]InstantMetricResult{
+		MetricQueueDepth:          {Samples: []MetricSample{{Labels: labels, ObservedAt: now, Value: 7}}},
+		MetricQueueArrivalRate:    {Samples: []MetricSample{{Labels: labels, ObservedAt: now, Value: 2}}},
+		MetricQueueCompletionRate: {Samples: []MetricSample{{Labels: labels, ObservedAt: now, Value: 1}}},
+		MetricQueueState:          {Samples: []MetricSample{{Labels: stateLabels, ObservedAt: now, Value: 1}}},
+	}}
+	service, err := NewQueryService(QueryDependencies{Metrics: metrics, Alerts: alertReaderStub{}, Traces: traceReaderStub{}, Logs: logReaderStub{}, Links: linkBuilderStub{}, Now: func() time.Time { return now }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	overview := service.Overview(context.Background())
+	if overview.Severity != SeverityWarning || !strings.Contains(overview.Conclusion, "agent / task") || !strings.Contains(overview.RootCause, "到达速率高于完成速率") {
+		t.Fatalf("overview=%#v", overview)
 	}
 }

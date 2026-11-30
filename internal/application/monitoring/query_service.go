@@ -78,10 +78,21 @@ type Overview struct {
 	RootCause    string           `json:"root_cause"`
 	Impact       string           `json:"impact"`
 	Capacities   []Diagnosis      `json:"capacities"`
+	Queues       []QueueEvidence  `json:"queues"`
 	ActiveAlerts []AlertView      `json:"active_alerts"`
 	FailedTraces []TraceSummary   `json:"failed_traces"`
 	Pipeline     []PipelineSignal `json:"pipeline"`
 }
+
+type QueueState string
+
+const (
+	QueueStateConverging    QueueState = "converging"
+	QueueStateStable        QueueState = "stable"
+	QueueStateGrowing       QueueState = "growing"
+	QueueStateNotConverging QueueState = "not_converging"
+	QueueStateUnknown       QueueState = "unknown"
+)
 
 type QueueEvidence struct {
 	Key              string             `json:"key"`
@@ -92,6 +103,10 @@ type QueueEvidence struct {
 	ObservedAt       time.Time          `json:"observed_at,omitempty,omitzero"`
 	Depth            *float64           `json:"depth,omitempty"`
 	OldestAgeSeconds *float64           `json:"oldest_age_seconds,omitempty"`
+	ArrivalRate      *float64           `json:"arrival_rate,omitempty"`
+	CompletionRate   *float64           `json:"completion_rate,omitempty"`
+	DrainETASeconds  *float64           `json:"drain_eta_seconds,omitempty"`
+	State            QueueState         `json:"state"`
 }
 
 type QueueSnapshot struct {
@@ -334,38 +349,93 @@ func metricSamplesByIdentity(samples []MetricSample) map[string]MetricSample {
 
 func (service *QueryService) Queues(ctx context.Context) QueueSnapshot {
 	now := service.now().UTC()
-	depth, depthErr := service.metrics.Instant(ctx, MetricQueueDepth, now)
-	age, ageErr := service.metrics.Instant(ctx, MetricQueueOldestAge, now)
-	if depthErr != nil || ageErr != nil {
-		return QueueSnapshot{GeneratedAt: now, Queues: []QueueEvidence{{Key: "queues", Owner: "unknown", Availability: SignalUnknown}}}
+	queryKeys := []MetricQueryKey{
+		MetricQueueAvailability,
+		MetricQueueState,
+		MetricQueueDepth,
+		MetricQueueOldestAge,
+		MetricQueueArrivalRate,
+		MetricQueueCompletionRate,
+		MetricQueueDrainETA,
 	}
-	depthByIdentity := metricSamplesByIdentity(depth.Samples)
-	ageByIdentity := metricSamplesByIdentity(age.Samples)
-	identities := make([]string, 0, len(depthByIdentity))
-	for identity := range depthByIdentity {
+	indexed := make(map[MetricQueryKey]map[string]MetricSample, len(queryKeys))
+	identitySet := map[string]struct{}{}
+	for _, queryKey := range queryKeys {
+		result, err := service.metrics.Instant(ctx, queryKey, now)
+		if err != nil {
+			continue
+		}
+		indexed[queryKey] = metricSamplesByIdentity(result.Samples)
+		for identity := range indexed[queryKey] {
+			identitySet[identity] = struct{}{}
+		}
+	}
+	identities := make([]string, 0, len(identitySet))
+	for identity := range identitySet {
 		identities = append(identities, identity)
 	}
 	sort.Strings(identities)
 	queues := make([]QueueEvidence, 0, len(identities))
 	for _, identity := range identities {
-		depthSample := depthByIdentity[identity]
-		queue := QueueEvidence{
-			Key:   firstNonEmpty(depthSample.Labels["key"], depthSample.Labels["queue"], depthSample.Labels["queue_key"], "queue"),
-			Owner: firstNonEmpty(depthSample.Labels["owner"], "unknown"), Service: depthSample.Labels["service_name"], Module: depthSample.Labels["module"],
-			Availability: SignalAvailable, ObservedAt: depthSample.ObservedAt, Depth: number(depthSample.Value),
+		labels, observedAt := ownerCapacityIdentity(indexed, queryKeys, identity)
+		availability := SignalUnknown
+		if sample, found := indexed[MetricQueueAvailability][identity]; found {
+			availability = signalAvailability(sample.Labels["availability"])
+		} else if _, found := indexed[MetricQueueDepth][identity]; found {
+			availability = SignalAvailable
 		}
-		if ageSample, found := ageByIdentity[identity]; found {
-			queue.OldestAgeSeconds = number(ageSample.Value)
-			if ageSample.ObservedAt.Before(queue.ObservedAt) {
-				queue.ObservedAt = ageSample.ObservedAt
-			}
+		state := QueueStateUnknown
+		if sample, found := indexed[MetricQueueState][identity]; found {
+			state = queueState(sample.Labels["state"])
 		}
-		queues = append(queues, queue)
+		queues = append(queues, QueueEvidence{
+			Key:   firstNonEmpty(labels["key"], labels["queue"], labels["queue_key"], "queue"),
+			Owner: firstNonEmpty(labels["owner"], "unknown"), Service: labels["service_name"], Module: labels["module"],
+			Availability: availability, ObservedAt: observedAt, State: state,
+			Depth:            sampleNumber(indexed[MetricQueueDepth], identity),
+			OldestAgeSeconds: sampleNumber(indexed[MetricQueueOldestAge], identity),
+			ArrivalRate:      sampleNumber(indexed[MetricQueueArrivalRate], identity),
+			CompletionRate:   sampleNumber(indexed[MetricQueueCompletionRate], identity),
+			DrainETASeconds:  sampleNumber(indexed[MetricQueueDrainETA], identity),
+		})
 	}
 	if len(queues) == 0 {
-		queues = append(queues, QueueEvidence{Key: "queues", Owner: "unknown", Availability: SignalUnknown})
+		queues = append(queues, QueueEvidence{Key: "queues", Owner: "unknown", Availability: SignalUnknown, State: QueueStateUnknown})
 	}
+	sort.SliceStable(queues, func(left, right int) bool {
+		leftRank, rightRank := severityRank(queueSeverity(queues[left])), severityRank(queueSeverity(queues[right]))
+		if leftRank != rightRank {
+			return leftRank > rightRank
+		}
+		if queues[left].Owner != queues[right].Owner {
+			return queues[left].Owner < queues[right].Owner
+		}
+		return queues[left].Key < queues[right].Key
+	})
 	return QueueSnapshot{GeneratedAt: now, Queues: queues}
+}
+
+func queueState(value string) QueueState {
+	switch QueueState(value) {
+	case QueueStateConverging, QueueStateStable, QueueStateGrowing, QueueStateNotConverging:
+		return QueueState(value)
+	default:
+		return QueueStateUnknown
+	}
+}
+
+func queueSeverity(queue QueueEvidence) Severity {
+	if queue.Availability != SignalAvailable || queue.State == QueueStateUnknown {
+		return SeverityUnknown
+	}
+	switch queue.State {
+	case QueueStateNotConverging:
+		return SeverityCritical
+	case QueueStateGrowing:
+		return SeverityWarning
+	default:
+		return SeverityNormal
+	}
 }
 
 func (service *QueryService) Services(ctx context.Context) OwnerInventory {
@@ -408,8 +478,9 @@ func (service *QueryService) ownerInventory(ctx context.Context, byModule bool) 
 		item.QueueCount++
 		if queue.Availability == SignalAvailable {
 			item.AvailableCount++
-		} else if severityRank(SeverityUnknown) > severityRank(item.Severity) {
-			item.Severity = SeverityUnknown
+		}
+		if queueSeverity := queueSeverity(queue); severityRank(queueSeverity) > severityRank(item.Severity) {
+			item.Severity = queueSeverity
 		}
 	}
 	result := make([]OwnerSummary, 0, len(items))
@@ -481,6 +552,7 @@ func (service *QueryService) Pipeline(ctx context.Context) PipelineSnapshot {
 func (service *QueryService) Overview(ctx context.Context) Overview {
 	now := service.now().UTC()
 	capacity := service.Capacity(ctx)
+	queues := service.Queues(ctx)
 	alerts, alertErr := service.alerts.Active(ctx)
 	if alertErr != nil {
 		alerts = []AlertView{}
@@ -494,10 +566,20 @@ func (service *QueryService) Overview(ctx context.Context) Overview {
 	pipeline := buildPipeline(now, backend, targets, backendErr, targetErr, traceErr, alertErr)
 	severity := SeverityNormal
 	var primary *Diagnosis
+	var primaryQueue *QueueEvidence
 	for index := range capacity.Diagnoses {
 		diagnosis := &capacity.Diagnoses[index]
 		if primary == nil || severityRank(diagnosis.Severity) > severityRank(primary.Severity) {
 			primary = diagnosis
+		}
+	}
+	for index := range queues.Queues {
+		queue := &queues.Queues[index]
+		if primaryQueue == nil || severityRank(queueSeverity(*queue)) > severityRank(queueSeverity(*primaryQueue)) {
+			primaryQueue = queue
+		}
+		if queueSeverity := queueSeverity(*queue); severityRank(queueSeverity) > severityRank(severity) {
+			severity = queueSeverity
 		}
 	}
 	for _, alert := range alerts {
@@ -515,10 +597,10 @@ func (service *QueryService) Overview(ctx context.Context) Overview {
 	if primary != nil && severityRank(primary.Severity) > severityRank(severity) {
 		severity = primary.Severity
 	}
-	conclusion, rootCause, impact := overviewCopy(severity, primary, alerts, pipeline)
+	conclusion, rootCause, impact := overviewCopy(severity, primary, primaryQueue, alerts, pipeline)
 	return Overview{
 		GeneratedAt: now, Severity: severity, Conclusion: conclusion, RootCause: rootCause, Impact: impact,
-		Capacities: capacity.Diagnoses, ActiveAlerts: alerts, FailedTraces: failed.Traces, Pipeline: pipeline,
+		Capacities: capacity.Diagnoses, Queues: queues.Queues, ActiveAlerts: alerts, FailedTraces: failed.Traces, Pipeline: pipeline,
 	}
 }
 
@@ -574,7 +656,7 @@ func pipelineBackend(key, label string, samples map[string]MetricSample, jobs []
 	return pipelineFromSamples(key, label, selected, nil, healthyDetail)
 }
 
-func overviewCopy(severity Severity, primary *Diagnosis, alerts []AlertView, pipeline []PipelineSignal) (string, string, string) {
+func overviewCopy(severity Severity, primary *Diagnosis, primaryQueue *QueueEvidence, alerts []AlertView, pipeline []PipelineSignal) (string, string, string) {
 	unknownPipeline := 0
 	for _, signal := range pipeline {
 		if signal.Availability != SignalAvailable {
@@ -585,13 +667,22 @@ func overviewCopy(severity Severity, primary *Diagnosis, alerts []AlertView, pip
 		if primary != nil && primary.Severity == SeverityCritical {
 			return primary.Conclusion, primary.RootCause, primary.Impact
 		}
+		if primaryQueue != nil && queueSeverity(*primaryQueue) == SeverityCritical {
+			return fmt.Sprintf("队列 %s / %s 无法收敛", primaryQueue.Owner, primaryQueue.Key), "Owner 判定完成速率不足以消化当前积压", "积压和等待时间会继续上升，新任务可能被拒绝"
+		}
 		return "存在严重告警，需要立即处理", "至少一条 critical 告警正在 firing", "业务请求、任务或监控通知可能已经受到影响"
 	}
 	if severity == SeverityWarning {
 		if primary != nil && primary.Severity == SeverityWarning {
 			return primary.Conclusion, primary.RootCause, primary.Impact
 		}
+		if primaryQueue != nil && queueSeverity(*primaryQueue) == SeverityWarning {
+			return fmt.Sprintf("队列 %s / %s 正在持续增长", primaryQueue.Owner, primaryQueue.Key), "Owner 观测到到达速率高于完成速率", "如果增长持续，容量余量和等待时间会进一步恶化"
+		}
 		return "系统存在预警，需要确认增长趋势", fmt.Sprintf("当前有 %d 条活跃告警", len(alerts)), "尚未证明故障，但容量或依赖风险正在上升"
+	}
+	if severity == SeverityUnknown && primaryQueue != nil && queueSeverity(*primaryQueue) == SeverityUnknown {
+		return fmt.Sprintf("队列 %s / %s 状态未知", primaryQueue.Owner, primaryQueue.Key), "Owner 没有提供可用的队列状态或采集失败", "当前无法判断积压是否正在收敛，禁止按健康处理"
 	}
 	if severity == SeverityUnknown || unknownPipeline > 0 {
 		return "监控证据不完整，当前状态不能判定为健康", fmt.Sprintf("%d 条采集链路缺少可用证据", unknownPipeline), "排障结论的置信度下降，必须先恢复采集链路"
