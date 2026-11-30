@@ -70,6 +70,41 @@ func TestPrometheusScrapesMonitorThroughItsInternalOpsListener(t *testing.T) {
 	if !strings.Contains(string(target), `"host.docker.internal:8092"`) || !strings.Contains(string(target), `"service_name": "domainry-im"`) {
 		t.Fatalf("IM target must use the one fixed standalone listener: %s", target)
 	}
+	standalone, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/prometheus/targets/standalone.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var standaloneGroups []struct {
+		Targets []string          `json:"targets"`
+		Labels  map[string]string `json:"labels"`
+	}
+	if err := json.Unmarshal(standalone, &standaloneGroups); err != nil {
+		t.Fatalf("decode standalone target catalog: %v", err)
+	}
+	wantOwners := []string{"identity", "agent", "integration", "knowledge", "scheduler", "notification", "delivery"}
+	if len(standaloneGroups) != len(wantOwners) {
+		t.Fatalf("standalone target count=%d want=%d", len(standaloneGroups), len(wantOwners))
+	}
+	for index, owner := range wantOwners {
+		labels := standaloneGroups[index].Labels
+		if len(standaloneGroups[index].Targets) != 1 || labels["owner"] != owner || labels["service_name"] == "" || labels["topology"] != "standalone" || labels["target_required"] != "optional" {
+			t.Fatalf("standalone target[%d]=%#v", index, standaloneGroups[index])
+		}
+	}
+	prometheus, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/prometheus/prometheus.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(prometheus), "refresh_interval: 30s") || !strings.Contains(string(prometheus), "/etc/prometheus/targets/*.json") {
+		t.Fatal("Prometheus file-SD target discovery is not configured for periodic refresh")
+	}
+	rules, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/prometheus/rules.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(rules), `target_required!="optional"`) {
+		t.Fatal("target-down alert pages for optional standalone targets")
+	}
 	compose, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/docker-compose.yml"))
 	if err != nil {
 		t.Fatal(err)
@@ -77,8 +112,49 @@ func TestPrometheusScrapesMonitorThroughItsInternalOpsListener(t *testing.T) {
 	if !strings.Contains(string(compose), `MONITOR_OPS_ADDR: ":8093"`) {
 		t.Fatal("Monitor Compose does not configure the fixed internal ops listener")
 	}
+	if !strings.Contains(string(compose), `DOMAINRY_MONITORING_PROJECT: domainry-monitoring-local`) {
+		t.Fatal("Alloy does not receive the fixed Monitor project identity")
+	}
+	for _, fixedPort := range []string{`:8090:8090`, `:3300:3000`, `:9091:9090`, `:9094:9093`, `:12346:12345`} {
+		if !strings.Contains(string(compose), fixedPort) {
+			t.Fatalf("Monitor Compose is missing the fixed conflict-free host mapping %q", fixedPort)
+		}
+	}
+	for _, conflictingPort := range []string{`:3000:3000`, `:9090:9090`, `:9093:9093`, `:12345:12345`} {
+		if strings.Contains(string(compose), conflictingPort) {
+			t.Fatalf("Monitor Compose reuses a host port reserved by the existing local observability stack: %q", conflictingPort)
+		}
+	}
 	if !strings.Contains(string(compose), `"host.docker.internal:host-gateway"`) {
 		t.Fatal("Prometheus cannot reach the fixed host Plane listener")
+	}
+	alloy, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/alloy/config.alloy"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	alloyText := string(alloy)
+	for _, required := range []string{
+		`discovery.docker "domainry"`, `sys.env("DOMAINRY_BUSINESS_PROJECT")`,
+		`discovery.docker "monitoring"`, `sys.env("DOMAINRY_MONITORING_PROJECT")`,
+		`com.docker.compose.service=domainry-monitoring-server`, `loki.source.docker "monitoring"`,
+		`gitleaks_config    = "/etc/alloy/gitleaks.toml"`, `redact_with        = "[REDACTED]"`,
+	} {
+		if !strings.Contains(alloyText, required) {
+			t.Fatalf("Alloy Docker discovery is missing %q", required)
+		}
+	}
+	gitleaks, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/alloy/gitleaks.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitleaksText := strings.ToLower(string(gitleaks))
+	for _, required := range []string{"usedefault = true", "secretgroup = 2", "authorization", "cookie", "credential", "password", "secret", "token"} {
+		if !strings.Contains(gitleaksText, required) {
+			t.Fatalf("Alloy secret policy is missing %q", required)
+		}
+	}
+	if !strings.Contains(string(compose), `./alloy/gitleaks.toml:/etc/alloy/gitleaks.toml:ro`) {
+		t.Fatal("Alloy custom Gitleaks policy is not mounted read-only")
 	}
 }
 

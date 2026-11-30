@@ -112,7 +112,7 @@ function AppShell({ route, children, refreshing, onRefresh }: { route: RouteKey;
           <div className="page-identity"><span>{page.kicker}</span><strong>{page.title}</strong></div>
           <div className="masthead-actions">
             <span className="readonly-badge">READ ONLY</span>
-            <a className="secondary-button expert-link" href="http://127.0.0.1:3000/explore" target="_blank" rel="noreferrer">Grafana 专家视图 <ExternalLink /></a>
+            <a className="secondary-button expert-link" href="http://127.0.0.1:3300/explore" target="_blank" rel="noreferrer">Grafana 专家视图 <ExternalLink /></a>
             <button className="primary-button" onClick={onRefresh} disabled={refreshing}><RefreshCw className={refreshing ? "is-spinning" : ""} />刷新证据</button>
           </div>
         </header>
@@ -268,7 +268,7 @@ function TracesPage() {
   const loader = useCallback((signal: AbortSignal) => searchTraces(filters, signal), [filters])
   const { state, reload } = useResource(loader, [filters])
   return <div className="trace-page">
-    <section className="trace-callout"><GitBranch /><div><strong>Trace 详情直接复用 Grafana Tempo</strong><p>Grafana 已经提供 Span 树、瀑布、属性、service graph、exemplar 和 trace-to-logs。Monitor 只保留受控证据入口，不重复造一套。</p></div><a className="secondary-button" href="http://127.0.0.1:3000/explore" target="_blank" rel="noreferrer">打开 Grafana Explore <ExternalLink /></a></section>
+    <section className="trace-callout"><GitBranch /><div><strong>Trace 详情直接复用 Grafana Tempo</strong><p>Grafana 已经提供 Span 树、瀑布、属性、service graph、exemplar 和 trace-to-logs。Monitor 只保留受控证据入口，不重复造一套。</p></div><a className="secondary-button" href="http://127.0.0.1:3300/explore" target="_blank" rel="noreferrer">打开 Grafana Explore <ExternalLink /></a></section>
     <form className="trace-filter surface" onSubmit={(event) => { event.preventDefault(); setFilters({ ...draft }) }}>
       <label><span>时间范围</span><select value={draft.window} onChange={(event) => setDraft({ ...draft, window: event.target.value as TraceFilters["window"] })}><option value="15m">最近 15 分钟</option><option value="1h">最近 1 小时</option><option value="6h">最近 6 小时</option><option value="24h">最近 24 小时</option></select></label>
       <label><span>服务</span><input value={draft.service} onChange={(event) => setDraft({ ...draft, service: event.target.value })} placeholder="domainry-runtime" /></label>

@@ -8,10 +8,10 @@ network only to scrape and collect telemetry.
 
 - Domainry Monitor Server: `http://127.0.0.1:8090`
 - Domainry Monitor ops listener: internal-only `domainry-monitoring-server:8093`
-- Grafana expert console: `http://127.0.0.1:3000`
-- Prometheus: `http://127.0.0.1:9090`
-- Alertmanager: `http://127.0.0.1:9093`
-- Alloy diagnostics: `http://127.0.0.1:12345`
+- Grafana expert console: `http://127.0.0.1:3300`
+- Prometheus: `http://127.0.0.1:9091`
+- Alertmanager: `http://127.0.0.1:9094`
+- Alloy diagnostics: `http://127.0.0.1:12346`
 - Tempo, Loki, and the OTel Collector publish no host port.
 
 The Domainry Monitor Server remains the product surface for overview, capacity,
@@ -20,9 +20,18 @@ inspector, service graph, exemplar, and trace-to-logs surface.
 
 ## Start
 
-Start exactly one business stack and one local Plane instance first. Ensure the
-Runtime ops listener is reachable as `domainry-runtime:8083` on the shared
-network; the fixed local Plane listener is scraped through
+Start exactly one business stack and one local Plane instance first. Prometheus
+discovers every JSON file under `prometheus/targets/` every 30 seconds. The
+checked-in `standalone.json` catalog covers Identity, Agent, Integration,
+Knowledge, Scheduler, Notification, and Delivery using their stable private
+service names and ops-capable listener ports. Those entries are marked
+`target_required=optional` for the local stack: a service that is not started
+still appears as unavailable in Monitor, but does not page. Production
+deployment generation must keep the same `service_name`/`owner` contract and
+set `target_required=required` for services that are part of that installation.
+
+Ensure the Runtime ops listener is reachable as `domainry-runtime:8083` on the
+shared network; the fixed local Plane listener is scraped through
 `host.docker.internal:8283`, and the one fixed standalone IM listener through
 `host.docker.internal:8092`. Edit `prometheus/targets/domainry.json` only when
 the deployment uses different stable service names. The build
@@ -37,12 +46,41 @@ DOMAINRY_BUSINESS_PROJECT=domainry-local \
 docker compose up -d --build
 ```
 
+If the released modules are already in the host Go module cache but no deploy
+key is loaded, assemble the same local runtime image from verified host build
+outputs. This fallback copies only the static binary and frontend build into
+the image; it does not copy source, the module cache, credentials, or vendor
+dependencies:
+
+```sh
+mkdir -p /tmp/domainry-monitoring-local-bin
+# Apple Silicon / Linux arm64 Docker Engine. Use GOARCH=amd64 for an amd64 engine.
+GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath \
+  -o /tmp/domainry-monitoring-local-bin/domainry-monitoring \
+  ./cmd/monitoring-server
+npm --prefix frontend run build
+docker build \
+  --build-context localbin=/tmp/domainry-monitoring-local-bin \
+  --build-context localweb=./frontend/dist \
+  -f deploy/private-local/observability/Dockerfile.host-cache \
+  -t domainry-monitoring:local .
+docker compose -f deploy/private-local/observability/docker-compose.yml up -d --no-build
+```
+
 Product entry points:
 
 - Domainry Monitor: <http://127.0.0.1:8090/monitor>
-- Grafana Trace/Expert view: <http://127.0.0.1:3000/explore>
+- Grafana Trace/Expert view: <http://127.0.0.1:3300/explore>
 
 Domainry Monitor owns capacity, diagnosis, alerts, and runbook navigation. Grafana owns the Tempo trace tree, waterfall, span inspector, service graph, exemplar, and trace-to-logs views; Monitor opens it through server-generated bounded deep links instead of duplicating or embedding the Grafana UI.
+
+Alloy discovers the configured business Compose project plus only the Monitor
+Server container from this observability project. Prometheus, Grafana, Tempo,
+Loki, Collector, Alertmanager, and Alloy infrastructure logs are deliberately
+excluded from the product log stream. Secret filtering extends Alloy's pinned
+Gitleaks defaults with `alloy/gitleaks.toml`, so JSON fields whose names contain
+authorization, cookie, credential, password, secret, or token are replaced
+with `[REDACTED]` before Loki ingestion.
 
 All host-published ports bind to loopback by default. Set a strong
 `GRAFANA_ADMIN_PASSWORD`. The Compose file deliberately enables

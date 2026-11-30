@@ -170,7 +170,7 @@ func openQueryService(metrics *selfmetrics.Collector) (*monitoringapplication.Qu
 		return nil, errors.New("GRAFANA_ORG_ID must be a positive integer")
 	}
 	links, err := grafana.NewLinkBuilder(grafana.Config{
-		PublicURL: firstNonEmpty(os.Getenv("GRAFANA_PUBLIC_URL"), "http://127.0.0.1:3000"),
+		PublicURL: firstNonEmpty(os.Getenv("GRAFANA_PUBLIC_URL"), "http://127.0.0.1:3300"),
 		TempoUID:  firstNonEmpty(os.Getenv("GRAFANA_TEMPO_UID"), "tempo"), Organization: organization,
 	})
 	if err != nil {

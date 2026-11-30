@@ -50,6 +50,45 @@ func TestInstantUsesFixedCatalogAndPreservesMissingAsUnknown(t *testing.T) {
 	<-queries
 }
 
+func TestTargetHealthKeepsOptionalStandaloneTargetsVisible(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		if got := request.URL.Query().Get("query"); got != `up{job="domainry-targets"}` {
+			t.Fatalf("target health query = %q", got)
+		}
+		_ = json.NewEncoder(response).Encode(map[string]any{
+			"status": "success",
+			"data": map[string]any{
+				"resultType": "vector",
+				"result": []any{
+					map[string]any{"metric": map[string]string{"owner": "monitoring"}, "value": []any{1795946400, "1"}},
+					map[string]any{"metric": map[string]string{"owner": "agent", "target_required": "optional"}, "value": []any{1795946400, "0"}},
+				},
+			},
+		})
+	}))
+	t.Cleanup(server.Close)
+	client, err := NewClient(Config{Endpoint: server.URL, HTTPClient: server.Client()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := client.Instant(t.Context(), monitoring.MetricTargetHealth, time.Unix(1795946400, 0).UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Availability != monitoring.SignalAvailable || len(result.Samples) != 2 {
+		t.Fatalf("result=%#v", result)
+	}
+	var optionalVisible bool
+	for _, sample := range result.Samples {
+		if sample.Labels["owner"] == "agent" && sample.Labels["target_required"] == "optional" && sample.Value == 0 {
+			optionalVisible = true
+		}
+	}
+	if !optionalVisible {
+		t.Fatalf("optional down target was hidden: %#v", result.Samples)
+	}
+}
+
 func TestRangeRejectsUnboundedInputAndProjectsMatrix(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 		_ = json.NewEncoder(response).Encode(map[string]any{

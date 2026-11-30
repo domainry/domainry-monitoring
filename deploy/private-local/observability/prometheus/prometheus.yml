@@ -44,7 +44,11 @@ scrape_configs:
     body_size_limit: 32MB
     keep_dropped_targets: 100
     file_sd_configs:
+      # Every generated target file is discovered without restarting
+      # Prometheus.  Runtime-rendered targets and standalone SaaS targets use
+      # the same low-cardinality label contract.
       - files: [/etc/prometheus/targets/*.json]
+        refresh_interval: 30s
 
   - job_name: prometheus
     static_configs:

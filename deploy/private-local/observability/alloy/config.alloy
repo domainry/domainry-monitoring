@@ -12,6 +12,19 @@ discovery.docker "domainry" {
 	}
 }
 
+discovery.docker "monitoring" {
+	host             = "unix:///var/run/docker.sock"
+	refresh_interval = "5s"
+	filter {
+		name   = "label"
+		values = ["com.docker.compose.project=" + sys.env("DOMAINRY_MONITORING_PROJECT")]
+	}
+	filter {
+		name   = "label"
+		values = ["com.docker.compose.service=domainry-monitoring-server"]
+	}
+}
+
 discovery.relabel "domainry_logs" {
 	targets = []
 	rule {
@@ -31,9 +44,17 @@ loki.source.docker "domainry" {
 	forward_to    = [loki.secretfilter.domainry.receiver]
 }
 
+loki.source.docker "monitoring" {
+	host          = "unix:///var/run/docker.sock"
+	targets       = discovery.docker.monitoring.targets
+	relabel_rules = discovery.relabel.domainry_logs.rules
+	forward_to    = [loki.secretfilter.domainry.receiver]
+}
+
 loki.secretfilter "domainry" {
 	forward_to         = [loki.process.classify.receiver]
-	redact_percent     = 100
+	redact_with        = "[REDACTED]"
+	gitleaks_config    = "/etc/alloy/gitleaks.toml"
 	processing_timeout = "250ms"
 	drop_on_timeout    = true
 	origin_label       = "service_name"

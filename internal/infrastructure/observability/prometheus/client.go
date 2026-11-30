@@ -28,6 +28,9 @@ const (
 )
 
 var queryCatalog = map[monitoring.MetricQueryKey]string{
+	// Every configured target remains visible to Monitor. Optional means "do
+	// not page when absent"; it must never mean "hide missing telemetry and
+	// report the collection pipeline healthy".
 	monitoring.MetricTargetHealth:               `up{job="domainry-targets"}`,
 	monitoring.MetricMonitoringBackendHealth:    `up{job=~"prometheus|alertmanager|tempo|loki|otel-collector|alloy|grafana"}`,
 	monitoring.MetricProcessCapacityCurrent:     `domainry_runtime_capacity_in_flight{dimension="process"}`,

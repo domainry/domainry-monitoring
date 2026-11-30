@@ -1,0 +1,16 @@
+# syntax=docker/dockerfile:1.7
+
+# Local-only image assembly for a workstation whose released private modules
+# are already present in the host Go module cache but whose SSH agent is not
+# loaded. The named contexts contain only the verified binary and web build;
+# dependency source and credentials never enter this image.
+FROM localbin AS localbin
+FROM localweb AS localweb
+
+FROM alpine:3.22@sha256:5291449c3df73caf6ed85e649dec1b9e818b39a5d8c871e97afc13e9cd5e8fa8
+RUN addgroup -S app && adduser -u 10001 -S app -G app
+COPY --from=localbin /domainry-monitoring /app/domainry-monitoring
+COPY --from=localweb / /app/web
+USER app
+EXPOSE 8090
+ENTRYPOINT ["/app/domainry-monitoring"]

@@ -23,6 +23,25 @@ const defaultMaxResponseBytes = int64(4 << 20)
 var traceIDPattern = regexp.MustCompile(`^[a-f0-9]{32}$`)
 var bearerPattern = regexp.MustCompile(`(?i)(bearer\s+)[a-z0-9._~+/=-]+`)
 
+var safeTraceLogLabels = [...]string{
+	"service_name",
+	"deployment_environment",
+	"detected_level",
+	"level",
+	"log_type",
+	"owner",
+	"module",
+	"route",
+	"method",
+	"status",
+	"outcome",
+	"error_kind",
+	"error_code",
+	"operation",
+	"span_kind",
+	"__tenant_id__",
+}
+
 type Config struct {
 	Endpoint         string
 	Tenant           string
@@ -175,8 +194,9 @@ type wireResponse struct {
 
 func boundedLabels(labels map[string]string) map[string]string {
 	result := map[string]string{}
-	for key, value := range labels {
-		if len(result) >= 16 || len(key) > 128 || len(value) > 512 || strings.ContainsAny(key+value, "\r\n") {
+	for _, key := range safeTraceLogLabels {
+		value, exists := labels[key]
+		if !exists || len(value) > 512 || strings.ContainsAny(value, "\r\n") {
 			continue
 		}
 		result[key] = value

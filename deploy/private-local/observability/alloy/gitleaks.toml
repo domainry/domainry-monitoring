@@ -1,0 +1,19 @@
+title = "Domainry log secret policy"
+description = "Extends Alloy defaults with deterministic redaction for sensitive JSON fields."
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "domainry-sensitive-json-string"
+description = "Sensitive JSON string fields must be redacted before Loki ingestion."
+regex = '''(?i)"[^"]*(authorization|cookie|credential|password|secret|token)[^"]*"\s*:\s*"([^"]+)"'''
+secretGroup = 2
+keywords = [
+  "authorization",
+  "cookie",
+  "credential",
+  "password",
+  "secret",
+  "token",
+]

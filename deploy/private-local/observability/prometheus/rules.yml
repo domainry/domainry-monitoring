@@ -60,7 +60,10 @@ groups:
     interval: 15s
     rules:
       - alert: DomainryTargetDown
-        expr: up{job="domainry-targets"} == 0
+        # Local stacks may omit a standalone SaaS.  Its target is still
+        # scraped and shown as unavailable, but only deployment-required
+        # targets should page the operator.
+        expr: up{job="domainry-targets",target_required!="optional"} == 0
         for: 1m
         labels: {severity: critical}
         annotations:

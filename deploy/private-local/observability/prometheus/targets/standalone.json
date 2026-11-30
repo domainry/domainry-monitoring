@@ -1,0 +1,72 @@
+[
+  {
+    "targets": ["domainry-identity:8083"],
+    "labels": {
+      "deployment_environment": "local",
+      "owner": "identity",
+      "service_name": "domainry-identity",
+      "topology": "standalone",
+      "target_required": "optional"
+    }
+  },
+  {
+    "targets": ["domainry-agent:8090"],
+    "labels": {
+      "deployment_environment": "local",
+      "owner": "agent",
+      "service_name": "domainry-agent",
+      "topology": "standalone",
+      "target_required": "optional"
+    }
+  },
+  {
+    "targets": ["domainry-integration:8080"],
+    "labels": {
+      "deployment_environment": "local",
+      "owner": "integration",
+      "service_name": "domainry-integration",
+      "topology": "standalone",
+      "target_required": "optional"
+    }
+  },
+  {
+    "targets": ["domainry-knowledge:8092"],
+    "labels": {
+      "deployment_environment": "local",
+      "owner": "knowledge",
+      "service_name": "domainry-knowledge",
+      "topology": "standalone",
+      "target_required": "optional"
+    }
+  },
+  {
+    "targets": ["domainry-scheduler:8080"],
+    "labels": {
+      "deployment_environment": "local",
+      "owner": "scheduler",
+      "service_name": "domainry-scheduler",
+      "topology": "standalone",
+      "target_required": "optional"
+    }
+  },
+  {
+    "targets": ["domainry-notification:8080"],
+    "labels": {
+      "deployment_environment": "local",
+      "owner": "notification",
+      "service_name": "domainry-notification",
+      "topology": "standalone",
+      "target_required": "optional"
+    }
+  },
+  {
+    "targets": ["domainry-delivery:8096"],
+    "labels": {
+      "deployment_environment": "local",
+      "owner": "delivery",
+      "service_name": "domainry-delivery",
+      "topology": "standalone",
+      "target_required": "optional"
+    }
+  }
+]
