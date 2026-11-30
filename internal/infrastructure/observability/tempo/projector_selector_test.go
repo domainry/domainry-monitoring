@@ -426,3 +426,34 @@ func TestTraceDetailSelectorProjectsIMMessageWithoutConversationContent(t *testi
 		}
 	}
 }
+
+func TestTraceDetailSelectorProjectsEvaluationAttemptWithoutBenchmarkContent(t *testing.T) {
+	attributes := allowedAttributes([]keyValue{
+		{Key: "domainry.owner", Value: anyValue{StringValue: "evaluation"}},
+		{Key: "domainry.module", Value: anyValue{StringValue: "evaluation"}},
+		{Key: "domainry.operation.key", Value: anyValue{StringValue: "evaluation.attempt"}},
+		{Key: "domainry.operation.kind", Value: anyValue{StringValue: "control"}},
+		{Key: "domainry.span.kind", Value: anyValue{StringValue: "evaluation"}},
+		{Key: "domainry.execution_id", Value: anyValue{StringValue: "evaluationattempt_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
+		{Key: "domainry.content.reference", Value: anyValue{StringValue: "evaluation_attempt:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}},
+		{Key: "domainry.attempt", Value: anyValue{IntValue: []byte("3")}},
+		{Key: "case_id", Value: anyValue{StringValue: "case-secret"}},
+		{Key: "agent_id", Value: anyValue{StringValue: "agent-secret"}},
+		{Key: "suite_id", Value: anyValue{StringValue: "suite-secret"}},
+		{Key: "prompt", Value: anyValue{StringValue: "prompt-secret"}},
+		{Key: "response", Value: anyValue{StringValue: "response-secret"}},
+		{Key: "credential", Value: anyValue{StringValue: "credential-secret"}},
+		{Key: "workspace_path", Value: anyValue{StringValue: "/private/workspace"}},
+		{Key: "requirement_evidence", Value: anyValue{StringValue: "evidence-secret"}},
+		{Key: "model_tape", Value: anyValue{StringValue: `{"response":"tape-secret"}`}},
+	})
+	selector := traceDetailSelector(attributes)
+	if selector == nil || selector.Owner != "evaluation" || selector.OwnerExecutionID != "evaluationattempt_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" || selector.ContentReference != "evaluation_attempt:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" || selector.OperationKey != "evaluation.attempt" || selector.SpanKind != "evaluation" || selector.Attempt == nil || *selector.Attempt != 3 || selector.Step != nil {
+		t.Fatalf("selector=%+v", selector)
+	}
+	for _, forbidden := range []string{"case_id", "agent_id", "suite_id", "prompt", "response", "credential", "workspace_path", "requirement_evidence", "model_tape"} {
+		if _, projected := attributes[forbidden]; projected {
+			t.Fatalf("Evaluation private field %q projected into trace attributes: %v", forbidden, attributes)
+		}
+	}
+}
