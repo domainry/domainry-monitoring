@@ -55,12 +55,31 @@ func TestSearchCompilesBoundedFiltersAndProjectsStableSummaries(t *testing.T) {
 			t.Fatalf("TraceQL %q missing %q", traceQL, fragment)
 		}
 	}
-	if query.Get("limit") != "50" || len(result.Traces) != 1 || result.Traces[0].Status != monitoring.TraceStatusError || result.InspectedBytes != 4096 || result.InspectedTrace != 120 {
+	if query.Get("limit") != "50" || len(result.Traces) != 1 || result.Traces[0].Status != monitoring.TraceStatusError || !result.Traces[0].DurationKnown || result.InspectedBytes != 4096 || result.InspectedTrace != 120 || !result.InspectedKnown {
 		t.Fatalf("query=%v result=%#v", query, result)
 	}
 	trace := result.Traces[0]
 	if trace.Owner != "agent" || trace.Module != "agent" || trace.OwnerExecutionID != "execution-42" || strings.Contains(strings.Join([]string{trace.Owner, trace.Module, trace.OwnerExecutionID}, " "), "secret") {
 		t.Fatalf("unsafe or incomplete trace metadata=%#v", trace)
+	}
+}
+
+func TestSearchPreservesTempoThreeMissingDurationAndInspectedCountAsUnknown(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, _ *http.Request) {
+		_, _ = response.Write([]byte(`{"traces":[{"traceID":"4bf92f3577b34da6a3ce929d0e0e4736","rootServiceName":"crm-runtime","rootTraceName":"select","startTimeUnixNano":"1795946400000000000","spanSets":[{"spans":[{"durationNanos":"54667"}]}]}],"metrics":{"inspectedBytes":"82219","completedJobs":1,"totalJobs":3}}`))
+	}))
+	t.Cleanup(server.Close)
+	client, err := NewClient(Config{Endpoint: server.URL, HTTPClient: server.Client()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	end := time.Date(2026, 11, 29, 15, 0, 0, 0, time.UTC)
+	result, err := client.Search(t.Context(), monitoring.TraceSearch{Start: end.Add(-time.Hour), End: end, Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Traces) != 1 || result.Traces[0].DurationKnown || result.Traces[0].DurationMillis != 0 || result.InspectedKnown || result.InspectedTrace != 0 || result.InspectedBytes != 82219 {
+		t.Fatalf("Tempo 3 unknown evidence was coerced to a measured zero: %#v", result)
 	}
 }
 

@@ -4,7 +4,7 @@
     "labels": {"service_name": "domainry-monitoring", "owner": "monitoring"}
   },
   {
-    "targets": ["domainry-runtime:8083"],
+    "targets": ["host.docker.internal:8083"],
     "labels": {"service_name": "domainry-runtime", "owner": "runtime"}
   },
   {

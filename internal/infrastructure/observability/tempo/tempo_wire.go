@@ -5,7 +5,7 @@ import "encoding/json"
 type searchResponse struct {
 	Traces  []searchTrace `json:"traces"`
 	Metrics struct {
-		InspectedTraces int64  `json:"inspectedTraces"`
+		InspectedTraces *int64 `json:"inspectedTraces"`
 		InspectedBytes  string `json:"inspectedBytes"`
 	} `json:"metrics"`
 }
@@ -15,7 +15,7 @@ type searchTrace struct {
 	RootServiceName   string          `json:"rootServiceName"`
 	RootTraceName     string          `json:"rootTraceName"`
 	StartTimeUnixNano string          `json:"startTimeUnixNano"`
-	DurationMillis    float64         `json:"durationMs"`
+	DurationMillis    *float64        `json:"durationMs"`
 	SpanSets          []searchSpanSet `json:"spanSets"`
 }
 

@@ -126,6 +126,8 @@ services:
       - --feature-gates=+processor.tailsamplingprocessor.metricstatcountbytessampled
     volumes:
       - ./otel-collector/collector.yml:/etc/otelcol-contrib/collector.yml:ro
+    ports:
+      - "${OBSERVABILITY_BIND_IP:-127.0.0.1}:4318:4318"
     networks: [observability, domainry]
     depends_on:
       tempo: {condition: service_started}

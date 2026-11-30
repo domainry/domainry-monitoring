@@ -282,7 +282,7 @@ function TracesPage() {
 }
 
 function TraceResults({ value, onReload }: { value: TraceSearchResult; onReload: () => void }) {
-  return <section className="surface trace-results"><SectionHeader kicker="TEMPO" title={`${value.traces.length} 条 Trace 摘要`} action={<span className="query-cost">扫描 {formatNumber(value.inspected_traces)} traces · {formatBytes(value.inspected_bytes)}</span>} />{value.traces.length === 0 ? <EmptyState title="当前范围没有匹配 Trace" description="扩大时间范围或减少筛选；Trace 搜索有界且不会把空结果解释为系统健康。" action={<button className="secondary-button" onClick={onReload}>重新查询</button>} /> : <TraceRows traces={value.traces} expanded />}</section>
+  return <section className="surface trace-results"><SectionHeader kicker="TEMPO" title={`${value.traces.length} 条 Trace 摘要`} action={<span className="query-cost">扫描 {value.inspected_traces_known ? formatNumber(value.inspected_traces) : "未知"} traces · {formatBytes(value.inspected_bytes)}</span>} />{value.traces.length === 0 ? <EmptyState title="当前范围没有匹配 Trace" description="扩大时间范围或减少筛选；Trace 搜索有界且不会把空结果解释为系统健康。" action={<button className="secondary-button" onClick={onReload}>重新查询</button>} /> : <TraceRows traces={value.traces} expanded />}</section>
 }
 
 function TraceRows({ traces, expanded = false }: { traces: TraceSummary[]; expanded?: boolean }) {
@@ -301,7 +301,7 @@ function TraceRow({ trace }: { trace: TraceSummary }) {
     }
   }
   return <div className="trace-row">
-    <span><StatusPill tone={toneForStatus(trace.status)}>{traceStatusLabel[trace.status]}</StatusPill></span><span className="trace-operation"><strong>{trace.root_name || "unnamed operation"}</strong><small>{trace.root_service || "unknown service"}{trace.owner ? ` · ${trace.owner}` : ""}{trace.owner_execution_id ? ` · ${trace.owner_execution_id}` : ""}</small></span><code>{trace.trace_id.slice(0, 12)}</code><span className="mono-data">{formatDuration(trace.duration_ms)}</span><time>{formatDateTime(trace.started_at)}</time><span className="trace-actions">{trace.owner ? <MonitorLink route="services" filters={{ owner: trace.owner }}>Owner</MonitorLink> : null}<button className="trace-open" onClick={() => void openTrace()} disabled={opening} aria-label="在 Grafana 打开 Trace"><ExternalLink /></button></span>
+    <span><StatusPill tone={toneForStatus(trace.status)}>{traceStatusLabel[trace.status]}</StatusPill></span><span className="trace-operation"><strong>{trace.root_name || "unnamed operation"}</strong><small>{trace.root_service || "unknown service"}{trace.owner ? ` · ${trace.owner}` : ""}{trace.owner_execution_id ? ` · ${trace.owner_execution_id}` : ""}</small></span><code>{trace.trace_id.slice(0, 12)}</code><span className="mono-data">{formatDuration(trace.duration_known ? trace.duration_ms : undefined)}</span><time>{formatDateTime(trace.started_at)}</time><span className="trace-actions">{trace.owner ? <MonitorLink route="services" filters={{ owner: trace.owner }}>Owner</MonitorLink> : null}<button className="trace-open" onClick={() => void openTrace()} disabled={opening} aria-label="在 Grafana 打开 Trace"><ExternalLink /></button></span>
   </div>
 }
 

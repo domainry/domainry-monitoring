@@ -86,20 +86,28 @@ func (client *Client) Search(ctx context.Context, search monitoring.TraceSearch)
 		return monitoring.TraceSearchResult{}, fmt.Errorf("search Tempo traces: %w", err)
 	}
 	result := monitoring.TraceSearchResult{
-		Traces:         make([]monitoring.TraceSummary, 0, len(response.Traces)),
-		InspectedBytes: parseInt64(response.Metrics.InspectedBytes), InspectedTrace: response.Metrics.InspectedTraces,
+		Traces: make([]monitoring.TraceSummary, 0, len(response.Traces)), InspectedBytes: parseInt64(response.Metrics.InspectedBytes),
+	}
+	if response.Metrics.InspectedTraces != nil && *response.Metrics.InspectedTraces >= 0 {
+		result.InspectedTrace = *response.Metrics.InspectedTraces
+		result.InspectedKnown = true
 	}
 	for _, trace := range response.Traces {
 		startedNano := parseInt64(trace.StartTimeUnixNano)
-		if !traceIDPattern.MatchString(strings.ToLower(trace.TraceID)) || startedNano <= 0 || trace.DurationMillis < 0 {
+		if !traceIDPattern.MatchString(strings.ToLower(trace.TraceID)) || startedNano <= 0 || (trace.DurationMillis != nil && *trace.DurationMillis < 0) {
 			continue
 		}
 		owner, module, executionID := searchMetadata(trace)
-		result.Traces = append(result.Traces, monitoring.TraceSummary{
+		summary := monitoring.TraceSummary{
 			TraceID: strings.ToLower(trace.TraceID), RootService: boundedText(trace.RootServiceName, 128), RootName: boundedText(trace.RootTraceName, 256),
 			Owner: owner, Module: module, OwnerExecutionID: executionID,
-			StartedAt: time.Unix(0, startedNano).UTC(), DurationMillis: trace.DurationMillis, Status: searchStatus(trace),
-		})
+			StartedAt: time.Unix(0, startedNano).UTC(), Status: searchStatus(trace),
+		}
+		if trace.DurationMillis != nil {
+			summary.DurationMillis = *trace.DurationMillis
+			summary.DurationKnown = true
+		}
+		result.Traces = append(result.Traces, summary)
 	}
 	sort.Slice(result.Traces, func(left, right int) bool { return result.Traces[left].StartedAt.After(result.Traces[right].StartedAt) })
 	return result, nil

@@ -41,6 +41,7 @@ type TraceSummary struct {
 	OwnerExecutionID string      `json:"owner_execution_id,omitempty"`
 	StartedAt        time.Time   `json:"started_at"`
 	DurationMillis   float64     `json:"duration_ms"`
+	DurationKnown    bool        `json:"duration_known"`
 	Status           TraceStatus `json:"status"`
 	GrafanaURL       string      `json:"grafana_url,omitempty"`
 }
@@ -49,6 +50,7 @@ type TraceSearchResult struct {
 	Traces         []TraceSummary `json:"traces"`
 	InspectedBytes int64          `json:"inspected_bytes"`
 	InspectedTrace int64          `json:"inspected_traces"`
+	InspectedKnown bool           `json:"inspected_traces_known"`
 }
 
 type ExecutionTrace struct {

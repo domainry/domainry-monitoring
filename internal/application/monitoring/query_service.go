@@ -315,7 +315,14 @@ func (service *QueryService) SearchTraces(ctx context.Context, search TraceSearc
 	for index := range result.Traces {
 		trace := &result.Traces[index]
 		start := trace.StartedAt
-		end := start.Add(time.Duration(trace.DurationMillis * float64(time.Millisecond)))
+		end := start.Add(5 * time.Minute)
+		if trace.DurationKnown {
+			duration := time.Duration(trace.DurationMillis * float64(time.Millisecond))
+			if duration < time.Millisecond {
+				duration = time.Millisecond
+			}
+			end = start.Add(duration)
+		}
 		link, linkErr := service.links.Trace(trace.TraceID, start, end)
 		if linkErr == nil {
 			trace.GrafanaURL = link.GrafanaURL

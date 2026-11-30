@@ -64,6 +64,9 @@ func TestPrometheusScrapesMonitorThroughItsInternalOpsListener(t *testing.T) {
 	if !strings.Contains(string(target), `"domainry-monitoring-server:8093"`) || strings.Contains(string(target), `"domainry-monitoring-server:8090"`) {
 		t.Fatalf("Monitor target must use only the internal ops listener: %s", target)
 	}
+	if !strings.Contains(string(target), `"host.docker.internal:8083"`) || !strings.Contains(string(target), `"service_name": "domainry-runtime"`) {
+		t.Fatalf("Runtime target must use the one fixed local ops listener: %s", target)
+	}
 	if !strings.Contains(string(target), `"host.docker.internal:8283"`) || !strings.Contains(string(target), `"service_name": "domainry-plane"`) {
 		t.Fatalf("Plane target must use the one fixed local listener: %s", target)
 	}
@@ -115,7 +118,7 @@ func TestPrometheusScrapesMonitorThroughItsInternalOpsListener(t *testing.T) {
 	if !strings.Contains(string(compose), `DOMAINRY_MONITORING_PROJECT: domainry-monitoring-local`) {
 		t.Fatal("Alloy does not receive the fixed Monitor project identity")
 	}
-	for _, fixedPort := range []string{`:8090:8090`, `:3300:3000`, `:9091:9090`, `:9094:9093`, `:12346:12345`} {
+	for _, fixedPort := range []string{`:8090:8090`, `:3300:3000`, `:9091:9090`, `:9094:9093`, `:12346:12345`, `:4318:4318`} {
 		if !strings.Contains(string(compose), fixedPort) {
 			t.Fatalf("Monitor Compose is missing the fixed conflict-free host mapping %q", fixedPort)
 		}

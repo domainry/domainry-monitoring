@@ -98,6 +98,7 @@ export interface TraceSummary {
   owner_execution_id?: string
   started_at: string
   duration_ms: number
+  duration_known: boolean
   status: TraceStatus
   grafana_url?: string
 }
@@ -106,6 +107,7 @@ export interface TraceSearchResult {
   traces: TraceSummary[]
   inspected_bytes: number
   inspected_traces: number
+  inspected_traces_known: boolean
 }
 
 export interface TraceFilters {

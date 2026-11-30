@@ -12,7 +12,8 @@ network only to scrape and collect telemetry.
 - Prometheus: `http://127.0.0.1:9091`
 - Alertmanager: `http://127.0.0.1:9094`
 - Alloy diagnostics: `http://127.0.0.1:12346`
-- Tempo, Loki, and the OTel Collector publish no host port.
+- OTel Collector HTTP receiver: `http://127.0.0.1:4318` (host Runtime/SaaS trace ingress only)
+- Tempo and Loki publish no host port.
 
 The Domainry Monitor Server remains the product surface for overview, capacity,
 alerts, and diagnosis. Grafana Tempo is the Trace tree, waterfall, span
@@ -30,11 +31,13 @@ still appears as unavailable in Monitor, but does not page. Production
 deployment generation must keep the same `service_name`/`owner` contract and
 set `target_required=required` for services that are part of that installation.
 
-Ensure the Runtime ops listener is reachable as `domainry-runtime:8083` on the
-shared network; the fixed local Plane listener is scraped through
-`host.docker.internal:8283`, and the one fixed standalone IM listener through
-`host.docker.internal:8092`. Edit `prometheus/targets/domainry.json` only when
-the deployment uses different stable service names. The build
+The local Runtime process must bind its fixed ops listener to
+`0.0.0.0:8083`; Prometheus scrapes it through `host.docker.internal:8083`.
+The fixed local Plane listener is scraped through `host.docker.internal:8283`,
+and the one fixed standalone IM listener through `host.docker.internal:8092`.
+Host processes export OTLP/HTTP traces to `http://127.0.0.1:4318/v1/traces`.
+Edit `prometheus/targets/domainry.json` only when the deployment uses different
+stable listener ports. The build
 pulls released private Domainry Go modules through a BuildKit SSH mount. Load
 the Domainry key into the local agent first; the key is never copied into an
 image layer:
