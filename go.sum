@@ -12,6 +12,8 @@ github.com/domainry/domainry-monitoring-sdk v0.2.3 h1:aco6XGQm4K7LLCDBcL8IcTp+7k
 github.com/domainry/domainry-monitoring-sdk v0.2.3/go.mod h1:3QUGVvzySu2DJ5Gs0/l5WvBCx6wZ9dBcEOJu1OeP0jk=
 github.com/domainry/domainry-monitoring-sdk v0.2.7 h1:am/OfhRz4oKh/rWHGboR/cElNGtSGuCtIkDdGjgiEj0=
 github.com/domainry/domainry-monitoring-sdk v0.2.7/go.mod h1:3QUGVvzySu2DJ5Gs0/l5WvBCx6wZ9dBcEOJu1OeP0jk=
+github.com/domainry/domainry-monitoring-sdk v0.2.8 h1:6FwsY2YhJP8s1Wz6u8c/1dfy5Kzm+b4OfpGKO+URpiA=
+github.com/domainry/domainry-monitoring-sdk v0.2.8/go.mod h1:3QUGVvzySu2DJ5Gs0/l5WvBCx6wZ9dBcEOJu1OeP0jk=
 github.com/domainry/domainry-orm v0.1.35 h1:hOsSN2JNnk3DhWSPoqub4tuevP7eO6NbLaB0g3+8RTk=
 github.com/domainry/domainry-orm v0.1.35/go.mod h1:gB/ooN737tsBYHbeHqCpngEprvdvZKp0Zygtzv+IPJY=
 github.com/go-logr/logr v1.2.2/go.mod h1:jdQByPbusPIv2/zmleS9BjJVeZ6kBagPoEUsqbVz/1A=
