@@ -37,6 +37,7 @@ Health endpoints:
 Identity-protected product endpoints:
 
 - `GET /api/monitoring/v2/overview`
+- `POST /api/monitoring/v2/diagnosis-summary`
 - `GET /api/monitoring/v2/services`
 - `GET /api/monitoring/v2/modules`
 - `GET /api/monitoring/v2/controls`
@@ -46,7 +47,10 @@ Identity-protected product endpoints:
 - `GET /api/monitoring/v2/capacity-report`
 - `GET /api/monitoring/v2/alerts`
 - `GET /api/monitoring/v2/traces`
+- `GET /api/monitoring/v2/traces/compare`
+- `GET /api/monitoring/v2/executions`
 - `GET /api/monitoring/v2/traces/{traceID}/link`
+- `GET /api/monitoring/v2/trace-curation`
 - `GET /api/monitoring/v2/logs`
 - `GET /api/monitoring/v2/pipeline`
 - `POST /api/monitoring/v2/controls/{owner}/{control}`
@@ -54,8 +58,15 @@ Identity-protected product endpoints:
 - `POST /api/monitoring/v2/incidents/notes`
 - `POST /api/monitoring/v2/maintenance-windows`
 - `DELETE /api/monitoring/v2/maintenance-windows/{id}`
+- `POST /api/monitoring/v2/trace-feedback`
+- `POST /api/monitoring/v2/evaluation-cases`
 
-Production startup opens Domainry Identity from `IDENTITY_*` configuration, reconciles the eight `monitoring.*` permissions, publishes `monitoring_viewer` and `monitoring_operator` role templates, and applies authentication, password-change, and exact-permission guards per route. The internal target/service credential is not accepted as a product-user credential.
+Production startup opens Domainry Identity from `IDENTITY_*` configuration,
+reconciles the declared `monitoring.*` permissions, publishes
+`monitoring_viewer` and `monitoring_operator` role templates, and applies
+authentication, password-change, and exact-permission guards per route. The
+internal target/service credential is not accepted as a product-user
+credential.
 
 Recovery execution is disabled unless `MONITOR_CONTROL_ORIGIN` and
 `MONITOR_CONTROL_VERIFICATION_KEY_FILE` are configured together. The origin is
@@ -81,6 +92,18 @@ silences for `owner` plus optional `service_name` and `alertname` matchers.
 `MONITOR_LOCAL_READ_ONLY=true` is reserved for the loopback-only local Compose
 deployment. It does not open SQLite or expose alert-management mutations and
 must not be used on a remotely reachable listener.
+
+AI diagnosis is optional and never replaces the deterministic diagnosis. To
+enable it, configure `MONITOR_AI_DIAGNOSIS_ENDPOINT`,
+`MONITOR_AI_DIAGNOSIS_MODEL`, and the absolute secret-file path
+`MONITOR_AI_DIAGNOSIS_API_KEY_FILE` together in authenticated mode. The
+endpoint must implement the OpenAI-compatible chat-completions JSON envelope;
+plain HTTP is accepted only for a literal loopback address. Monitor constructs
+the prompt exclusively from the typed `monitoring.diagnosis.evidence.v1`
+contract. Alert annotations, logs, trace IDs, business payloads, and
+browser-supplied text never enter the model request. Results are explicitly
+classified as inference, bounded and strictly decoded, cached for five minutes,
+and discarded without exposing upstream errors when the provider fails.
 
 ## Local stack
 

@@ -2,15 +2,15 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react
 import {
   Activity, AlertTriangle, ArrowUpRight, BellRing, Boxes, CheckCircle2, ChevronRight,
   CircleGauge, DatabaseZap, ExternalLink, Gauge, GitBranch, HardDrive, LayoutDashboard,
-  Columns3, FlaskConical, Menu, Network, RefreshCw, Search, ServerCog, ShieldAlert, ThumbsDown, ThumbsUp, TimerReset, Wrench, X,
+  Columns3, FlaskConical, Menu, Network, RefreshCw, Search, ServerCog, ShieldAlert, Sparkles, ThumbsDown, ThumbsUp, TimerReset, Wrench, X,
 } from "lucide-react"
-import { acknowledgeIncident, addIncidentNote, addTraceFeedback, cancelMaintenanceWindow, compareTraces, createEvaluationCase, createMaintenanceWindow, executeControl, MonitorAPIError, readAlerts, readCapacity, readCapacityReport, readControls, readExecutionTimeline, readOverview, readPipeline, readQueues, readServices, readTraceCuration, readTraceLink, searchTraces } from "./api"
+import { acknowledgeIncident, addIncidentNote, addTraceFeedback, cancelMaintenanceWindow, compareTraces, createEvaluationCase, createMaintenanceWindow, executeControl, generateDiagnosisSummary, MonitorAPIError, readAlerts, readCapacity, readCapacityReport, readControls, readExecutionTimeline, readOverview, readPipeline, readQueues, readServices, readTraceCuration, readTraceLink, searchTraces } from "./api"
 import {
   availabilityLabel, formatBytes, formatDateTime, formatDuration, formatNumber, formatSeconds,
   severityLabel, toneForStatus, traceStatusLabel,
 } from "./format"
 import type {
-  AlertCenter, AlertView, CapacityDailyItem, CapacityDailyReport, CapacityEvidence, ControlEvidence, ControlInventory, Diagnosis, IncidentIdentity, OwnerInventory, Overview, PipelineSignal, PipelineSnapshot, QueueEvidence, QueueSnapshot,
+  AlertCenter, AlertView, CapacityDailyItem, CapacityDailyReport, CapacityEvidence, ControlEvidence, ControlInventory, Diagnosis, DiagnosisSummary, IncidentIdentity, OwnerInventory, Overview, PipelineSignal, PipelineSnapshot, QueueEvidence, QueueSnapshot,
   ExecutionTimeline, RecoveryControlInput, RecoveryControlReceipt, TraceComparison, TraceCurationSnapshot, TraceFilters, TraceSearchResult, TraceSummary,
 } from "./types"
 import { useResource, type ResourceState } from "./use-resource"
@@ -156,9 +156,19 @@ function OverviewPage({ state, reload }: { state: ResourceState<Overview>; reloa
 }
 
 function OverviewContent({ value }: { value: Overview }) {
+  const [inference, setInference] = useState<DiagnosisSummary>()
+  const [inferenceError, setInferenceError] = useState("")
+  const [generating, setGenerating] = useState(false)
   const known = value.capacities.filter((item) => item.severity !== "unknown").length
   const alertCount = value.active_alerts.filter((alert) => alert.state === "firing").length
   const nearest = [...value.capacities].filter((item) => item.evidence.utilization_ratio !== undefined).sort((left, right) => (right.evidence.utilization_ratio ?? -1) - (left.evidence.utilization_ratio ?? -1))[0]
+  async function generateInference() {
+    setGenerating(true)
+    setInferenceError("")
+    try { setInference(await generateDiagnosisSummary()) }
+    catch (error) { setInferenceError(error instanceof MonitorAPIError ? error.code : "monitoring.diagnosis_inference_unavailable") }
+    finally { setGenerating(false) }
+  }
   return <div className="overview-grid">
     <section className="diagnosis-hero" data-tone={value.severity}>
       <div className="diagnosis-icon">{value.severity === "normal" ? <CheckCircle2 /> : value.severity === "unknown" ? <CircleGauge /> : <AlertTriangle />}</div>
@@ -168,6 +178,14 @@ function OverviewContent({ value }: { value: Overview }) {
         <div><dt>可信容量边界</dt><dd>{known} / {value.capacities.length}</dd><small>只统计新鲜可用证据</small></div>
         <div><dt>最近容量边界</dt><dd>{nearest?.evidence.resource_kind ?? "未知"}</dd><small>{nearest?.evidence.utilization_ratio === undefined ? "暂无可证明利用率" : `利用率 ${(nearest.evidence.utilization_ratio * 100).toFixed(1)}%`}</small></div>
       </dl>
+    </section>
+    <section className="surface ai-diagnosis-section">
+      <SectionHeader kicker="AI INFERENCE · OPTIONAL" title="诊断摘要" action={<button className="secondary-button" disabled={generating} onClick={() => void generateInference()}><Sparkles />{generating ? "生成中…" : inference?.availability === "available" ? "刷新摘要" : "生成 AI 摘要"}</button>} />
+      {!inference && !inferenceError ? <div className="ai-diagnosis-empty"><Sparkles /><div><strong>确定性诊断是唯一权威结论</strong><p>AI 只会读取服务端整理的容量、队列、告警和采集链路证据；浏览器不能提交 prompt、日志或业务 payload。</p></div></div> : null}
+      {inferenceError ? <div className="inline-warning" role="alert"><AlertTriangle /><span><strong>AI 摘要暂不可用，确定性诊断不受影响。</strong><small>{inferenceError}</small></span></div> : null}
+      {inference?.availability === "not_configured" ? <div className="ai-diagnosis-empty"><CircleGauge /><div><strong>AI 摘要未配置</strong><p>Monitor 当前不会调用任何模型；上方确定性结论、容量和告警仍然完整可用。</p></div></div> : null}
+      {inference?.availability === "unknown" ? <div className="ai-diagnosis-empty"><AlertTriangle /><div><strong>模型没有返回可验证摘要</strong><p>Monitor 已丢弃上游错误和不符合严格 JSON 合同的输出，不会用失败推断覆盖确定性结论。</p></div></div> : null}
+      {inference?.availability === "available" ? <div className="ai-diagnosis-result"><div className="ai-inference-label"><StatusPill tone="unknown">AI 推断</StatusPill><span>{inference.model || "unknown model"} · {formatDateTime(inference.generated_at)}{inference.cached ? " · 5 分钟缓存" : ""}</span></div><p className="ai-summary-copy">{inference.summary}</p><div className="ai-evidence-columns"><div><strong>建议核查</strong>{inference.suggested_checks.length ? <ul>{inference.suggested_checks.map((item) => <li key={item}>{item}</li>)}</ul> : <p>没有额外建议。</p>}</div><div><strong>不确定项</strong>{inference.uncertainties.length ? <ul>{inference.uncertainties.map((item) => <li key={item}>{item}</li>)}</ul> : <p>模型未声明额外不确定项。</p>}</div></div><footer><span>{inference.disclaimer}</span><code>{inference.evidence_sha256?.slice(0, 12) || "no-evidence-hash"}</code></footer></div> : null}
     </section>
     <section className="surface capacity-summary-section">
       <SectionHeader kicker="Capacity" title="最需要关注的容量边界" action={<button className="text-button" onClick={() => navigate("capacity")}>查看全部 <ChevronRight /></button>} />

@@ -24,6 +24,7 @@ import (
 	monitoringsaas "github.com/domainry/domainry-monitoring/internal/assembly/saas"
 	"github.com/domainry/domainry-monitoring/internal/infrastructure/observability/alertmanager"
 	"github.com/domainry/domainry-monitoring/internal/infrastructure/observability/grafana"
+	"github.com/domainry/domainry-monitoring/internal/infrastructure/observability/inference"
 	"github.com/domainry/domainry-monitoring/internal/infrastructure/observability/loki"
 	"github.com/domainry/domainry-monitoring/internal/infrastructure/observability/prometheus"
 	"github.com/domainry/domainry-monitoring/internal/infrastructure/observability/selfmetrics"
@@ -80,6 +81,14 @@ func run() (runErr error) {
 	if err != nil {
 		return err
 	}
+	diagnosisProvider, err := openDiagnosisInferenceProvider()
+	if err != nil {
+		return err
+	}
+	diagnosisSummaries, err := monitoringapplication.NewDiagnosisSummaryService(queryService, diagnosisProvider, nil)
+	if err != nil {
+		return err
+	}
 	controlService, err := openControlService(alertReader)
 	if err != nil {
 		return err
@@ -120,7 +129,7 @@ func run() (runErr error) {
 		productGuard = productIdentity.ProductGuard()
 	}
 	handler, err := monitoringsaas.New(monitoringsaas.Options{
-		Queries: queryService, Controls: controlService, Operators: operatorService, TraceCuration: traceCurationService, WebRoot: webRoot,
+		Queries: queryService, DiagnosisSummaries: diagnosisSummaries, Controls: controlService, Operators: operatorService, TraceCuration: traceCurationService, WebRoot: webRoot,
 		AllowUnauthenticatedRead: allowLocalRead, ProductGuard: productGuard,
 	})
 	if err != nil {
@@ -164,6 +173,48 @@ func run() (runErr error) {
 		}
 		return errors.Join(errors.New("Monitor "+failure.listener+" listener stopped"), failure.err, shutdownErr)
 	}
+}
+
+func openDiagnosisInferenceProvider() (monitoringapplication.DiagnosisInferenceProvider, error) {
+	endpoint := strings.TrimSpace(os.Getenv("MONITOR_AI_DIAGNOSIS_ENDPOINT"))
+	model := strings.TrimSpace(os.Getenv("MONITOR_AI_DIAGNOSIS_MODEL"))
+	credentialFile := strings.TrimSpace(os.Getenv("MONITOR_AI_DIAGNOSIS_API_KEY_FILE"))
+	configured := 0
+	for _, value := range []string{endpoint, model, credentialFile} {
+		if value != "" {
+			configured++
+		}
+	}
+	if configured == 0 {
+		return nil, nil
+	}
+	if configured != 3 {
+		return nil, errors.New("MONITOR_AI_DIAGNOSIS_ENDPOINT, MONITOR_AI_DIAGNOSIS_MODEL and MONITOR_AI_DIAGNOSIS_API_KEY_FILE must be configured together")
+	}
+	credential, err := readDiagnosisCredential(credentialFile)
+	if err != nil {
+		return nil, err
+	}
+	return inference.NewClient(inference.Config{Endpoint: endpoint, Model: model, APIKey: credential})
+}
+
+func readDiagnosisCredential(path string) ([]byte, error) {
+	if !filepath.IsAbs(path) {
+		return nil, errors.New("AI diagnosis credential file path must be absolute")
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, errors.New("open AI diagnosis credential file")
+	}
+	defer file.Close()
+	payload, err := io.ReadAll(io.LimitReader(file, 4097))
+	if err != nil {
+		return nil, errors.New("read AI diagnosis credential file")
+	}
+	if len(payload) == 0 || len(payload) > 4096 {
+		return nil, errors.New("AI diagnosis credential file must contain 1..4096 bytes")
+	}
+	return payload, nil
 }
 
 func openQueryService(metrics *selfmetrics.Collector) (*monitoringapplication.QueryService, monitoringapplication.AlertReader, monitoringapplication.TraceReader, *alertmanager.Client, error) {

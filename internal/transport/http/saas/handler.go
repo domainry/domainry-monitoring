@@ -1,6 +1,7 @@
 package saas
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -33,6 +34,7 @@ type ProductGuard func(permission string, next stdhttp.Handler) stdhttp.Handler
 
 type Options struct {
 	Queries                  *monitoringapplication.QueryService
+	DiagnosisSummaries       *monitoringapplication.DiagnosisSummaryService
 	Controls                 *monitoringapplication.ControlService
 	Operators                *monitoringapplication.OperatorService
 	TraceCuration            *monitoringapplication.TraceCurationService
@@ -42,6 +44,7 @@ type Options struct {
 }
 type Handler struct {
 	queries                  *monitoringapplication.QueryService
+	diagnosisSummaryService  *monitoringapplication.DiagnosisSummaryService
 	controlService           *monitoringapplication.ControlService
 	operatorService          *monitoringapplication.OperatorService
 	traceCurationService     *monitoringapplication.TraceCurationService
@@ -53,7 +56,7 @@ type Handler struct {
 
 func New(options Options) (*Handler, error) {
 	handler := &Handler{
-		queries: options.Queries, controlService: options.Controls, operatorService: options.Operators, traceCurationService: options.TraceCuration, webRoot: strings.TrimSpace(options.WebRoot),
+		queries: options.Queries, diagnosisSummaryService: options.DiagnosisSummaries, controlService: options.Controls, operatorService: options.Operators, traceCurationService: options.TraceCuration, webRoot: strings.TrimSpace(options.WebRoot),
 		allowUnauthenticatedRead: options.AllowUnauthenticatedRead, productGuard: options.ProductGuard, mux: stdhttp.NewServeMux(),
 	}
 	if handler.queries != nil && !handler.allowUnauthenticatedRead && handler.productGuard == nil {
@@ -67,6 +70,9 @@ func New(options Options) (*Handler, error) {
 	}
 	if handler.traceCurationService != nil && (handler.allowUnauthenticatedRead || handler.productGuard == nil) {
 		return nil, errors.New("monitoring trace curation requires the authenticated product boundary")
+	}
+	if handler.diagnosisSummaryService != nil && handler.diagnosisSummaryService.Configured() && (handler.allowUnauthenticatedRead || handler.productGuard == nil) {
+		return nil, errors.New("configured AI diagnosis requires the authenticated product boundary")
 	}
 	if handler.webRoot != "" {
 		info, err := os.Stat(handler.webRoot)
@@ -107,6 +113,9 @@ func (s *Handler) register() {
 		s.mux.Handle("GET /api/monitoring/v2/logs", s.productRead(monitoringapplication.PermissionLogRead, stdhttp.HandlerFunc(s.logs)))
 		s.mux.Handle("GET /api/monitoring/v2/pipeline", s.productRead(monitoringapplication.PermissionPipelineRead, stdhttp.HandlerFunc(s.pipeline)))
 	}
+	if s.diagnosisSummaryService != nil {
+		s.mux.Handle("POST /api/monitoring/v2/diagnosis-summary", s.productRead(monitoringapplication.PermissionOverviewRead, stdhttp.HandlerFunc(s.diagnosisSummary)))
+	}
 	if s.controlService != nil {
 		s.mux.Handle("POST /api/monitoring/v2/controls/{owner}/{control}", s.productWrite(monitoringapplication.PermissionControlExecute, stdhttp.HandlerFunc(s.executeControl)))
 	}
@@ -138,6 +147,14 @@ func (s *Handler) productWrite(permission string, next stdhttp.Handler) stdhttp.
 
 func (s *Handler) overview(w stdhttp.ResponseWriter, r *stdhttp.Request) {
 	writeJSON(w, stdhttp.StatusOK, s.queries.Overview(r.Context()))
+}
+
+func (s *Handler) diagnosisSummary(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+	defer cancel()
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	writeJSON(w, stdhttp.StatusOK, s.diagnosisSummaryService.Generate(ctx))
 }
 
 func (s *Handler) services(w stdhttp.ResponseWriter, r *stdhttp.Request) {

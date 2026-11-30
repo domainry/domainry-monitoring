@@ -147,6 +147,21 @@ private 32..4096 byte secret and point the origin at the authenticated Runtime
 monitoring/ops listener. If either value is missing Monitor fails startup. Do
 not expose controls from `MONITOR_LOCAL_READ_ONLY=true`.
 
+The optional AI diagnosis summary is also disabled in the local read-only
+stack. In an authenticated deployment, set all three values below or none of
+them; partial configuration fails startup:
+
+```sh
+MONITOR_AI_DIAGNOSIS_ENDPOINT=https://inference.example/v1/chat/completions
+MONITOR_AI_DIAGNOSIS_MODEL=operations-summary-model
+MONITOR_AI_DIAGNOSIS_API_KEY_FILE=/run/secrets/monitor_ai_api_key
+```
+
+Mount the credential file read-only. Configured inference is rejected when
+`MONITOR_LOCAL_READ_ONLY=true`, so an unauthenticated browser cannot spend model
+quota. The UI invokes it only when an operator requests a summary; the result
+is labeled as inference and never changes deterministic Monitor state.
+
 ## Data and retention
 
 - Prometheus raw metrics: 30 days, capped at 10 GB.

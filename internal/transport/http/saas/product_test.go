@@ -118,6 +118,15 @@ func (productLinkBuilder) Trace(traceID string, start, end time.Time) (monitorin
 	return monitoring.TraceLink{TraceID: traceID, StartedAt: start, EndedAt: end, GrafanaURL: "http://127.0.0.1:3000/explore?fixed=1"}, nil
 }
 
+type productDiagnosisProvider struct{ calls int }
+
+func (provider *productDiagnosisProvider) Model() string { return "model-safe" }
+
+func (provider *productDiagnosisProvider) Summarize(context.Context, monitoring.DiagnosisSummaryEvidence) (monitoring.DiagnosisInference, error) {
+	provider.calls++
+	return monitoring.DiagnosisInference{Summary: "容量证据需要关注。", SuggestedChecks: []string{"检查当前余量"}, Uncertainties: []string{"缺少长期趋势"}}, nil
+}
+
 func productQueries(t *testing.T) *monitoring.QueryService {
 	t.Helper()
 	at := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
@@ -175,6 +184,58 @@ func TestProductReadAPIRequiresAuthUnlessLocalReadOnlyIsExplicit(t *testing.T) {
 	local.Routes().ServeHTTP(report, httptest.NewRequest(http.MethodGet, "/api/monitoring/v2/capacity-report", nil))
 	if report.Code != http.StatusOK || !strings.Contains(report.Body.String(), `"key":"http_process"`) || !strings.Contains(report.Body.String(), `"current":4`) || !strings.Contains(report.Body.String(), `"points"`) {
 		t.Fatalf("capacity report status=%d body=%s", report.Code, report.Body.String())
+	}
+}
+
+func TestAIDiagnosisUsesOverviewPermissionAndCannotRunConfiguredWithoutIdentity(t *testing.T) {
+	provider := &productDiagnosisProvider{}
+	summaries, err := monitoring.NewDiagnosisSummaryService(productQueries(t), provider, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = New(Options{Queries: productQueries(t), DiagnosisSummaries: summaries, AllowUnauthenticatedRead: true}); err == nil {
+		t.Fatal("configured AI diagnosis accepted unauthenticated local mode")
+	}
+	handler, err := New(Options{Queries: productQueries(t), DiagnosisSummaries: summaries, ProductGuard: testProductGuard(map[string]bool{monitoring.PermissionOverviewRead: true})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unauthorized := httptest.NewRecorder()
+	handler.Routes().ServeHTTP(unauthorized, httptest.NewRequest(http.MethodPost, "/api/monitoring/v2/diagnosis-summary", nil))
+	if unauthorized.Code != http.StatusUnauthorized || provider.calls != 0 {
+		t.Fatalf("status=%d calls=%d", unauthorized.Code, provider.calls)
+	}
+	request := httptest.NewRequest(http.MethodPost, "/api/monitoring/v2/diagnosis-summary", nil)
+	request.Header.Set("Authorization", "Bearer user-session")
+	response := httptest.NewRecorder()
+	handler.Routes().ServeHTTP(response, request)
+	if response.Code != http.StatusOK || provider.calls != 1 || !strings.Contains(response.Body.String(), `"classification":"inference"`) || !strings.Contains(response.Body.String(), `"availability":"available"`) || response.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("status=%d calls=%d headers=%v body=%s", response.Code, provider.calls, response.Header(), response.Body.String())
+	}
+	denied, err := New(Options{Queries: productQueries(t), DiagnosisSummaries: summaries, ProductGuard: testProductGuard(map[string]bool{})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request = httptest.NewRequest(http.MethodPost, "/api/monitoring/v2/diagnosis-summary", nil)
+	request.Header.Set("Authorization", "Bearer user-session")
+	response = httptest.NewRecorder()
+	denied.Routes().ServeHTTP(response, request)
+	if response.Code != http.StatusForbidden || provider.calls != 1 {
+		t.Fatalf("denied status=%d calls=%d", response.Code, provider.calls)
+	}
+
+	notConfigured, err := monitoring.NewDiagnosisSummaryService(productQueries(t), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	local, err := New(Options{Queries: productQueries(t), DiagnosisSummaries: notConfigured, AllowUnauthenticatedRead: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response = httptest.NewRecorder()
+	local.Routes().ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/api/monitoring/v2/diagnosis-summary", nil))
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"availability":"not_configured"`) {
+		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
 	}
 }
 

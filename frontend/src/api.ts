@@ -3,6 +3,7 @@ import type {
   CapacityDailyReport,
   ControlInventory,
   Diagnosis,
+  DiagnosisSummary,
   OwnerInventory,
   Overview,
   PipelineSnapshot,
@@ -51,6 +52,25 @@ async function request<T>(path: string, signal?: AbortSignal): Promise<T> {
 
 export function readOverview(signal?: AbortSignal) {
   return request<Overview>("/api/monitoring/v2/overview", signal)
+}
+
+export async function generateDiagnosisSummary(): Promise<DiagnosisSummary> {
+  const response = await fetch("/api/monitoring/v2/diagnosis-summary", {
+    method: "POST",
+    headers: { Accept: "application/json" },
+    credentials: "same-origin",
+  })
+  if (!response.ok) {
+    let code = "monitoring.diagnosis_inference_unavailable"
+    try {
+      const body = await response.json() as { code?: string }
+      if (body.code) code = body.code
+    } catch {
+      // Never render an arbitrary provider or proxy response.
+    }
+    throw new MonitorAPIError(`AI 诊断摘要生成失败（HTTP ${response.status}）`, code, response.status)
+  }
+  return response.json() as Promise<DiagnosisSummary>
 }
 
 export function readCapacity(signal?: AbortSignal) {

@@ -287,6 +287,20 @@ export interface Overview {
   pipeline: PipelineSignal[]
 }
 
+export interface DiagnosisSummary {
+  availability: Availability
+  classification: "inference"
+  generated_at: string
+  model?: string
+  evidence_contract_version: "monitoring.diagnosis.evidence.v1"
+  evidence_sha256?: string
+  summary?: string
+  suggested_checks: string[]
+  uncertainties: string[]
+  disclaimer: string
+  cached: boolean
+}
+
 export interface TraceSummary {
   trace_id: string
   root_service: string

@@ -115,6 +115,24 @@ svg { width: 17px; height: 17px; stroke-width: 1.8; }
 .diagnosis-stats dt { color: hsl(var(--muted)); font-size: 9px; }
 .diagnosis-stats dd { overflow: hidden; margin: 7px 0 4px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 19px; font-weight: 720; text-overflow: ellipsis; white-space: nowrap; }
 .diagnosis-stats small { display: block; color: hsl(var(--muted)); font-size: 8px; line-height: 1.4; }
+.ai-diagnosis-section { grid-column: 1 / -1; }
+.ai-diagnosis-section .section-header { margin-bottom: 16px; }
+.ai-diagnosis-section .secondary-button svg { width: 15px; height: 15px; }
+.ai-diagnosis-empty { min-height: 76px; display: flex; align-items: center; gap: 14px; padding: 16px; border: 1px dashed hsl(var(--border)); border-radius: var(--radius); background: hsl(var(--canvas)); }
+.ai-diagnosis-empty > svg { width: 22px; color: hsl(var(--muted)); flex: 0 0 auto; }
+.ai-diagnosis-empty strong { display: block; margin-bottom: 4px; }
+.ai-diagnosis-empty p { margin: 0; color: hsl(var(--muted)); line-height: 1.55; }
+.ai-diagnosis-result { display: grid; gap: 14px; }
+.ai-inference-label { display: flex; align-items: center; gap: 10px; color: hsl(var(--muted)); font-size: 10px; }
+.ai-summary-copy { margin: 0; font-size: 15px; line-height: 1.65; }
+.ai-evidence-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.ai-evidence-columns > div { min-width: 0; padding: 14px; border: 1px solid hsl(var(--border)); border-radius: var(--radius); background: hsl(var(--canvas)); }
+.ai-evidence-columns strong { font-size: 9px; text-transform: uppercase; letter-spacing: .08em; }
+.ai-evidence-columns ul { margin: 10px 0 0; padding-left: 18px; color: hsl(var(--muted)); }
+.ai-evidence-columns li + li { margin-top: 6px; }
+.ai-evidence-columns p { margin: 10px 0 0; color: hsl(var(--muted)); }
+.ai-diagnosis-result footer { display: flex; justify-content: space-between; gap: 12px; color: hsl(var(--muted)); font-size: 9px; line-height: 1.5; }
+.ai-diagnosis-result footer code { flex: 0 0 auto; }
 .capacity-summary-section { grid-column: 1 / -1; }
 .capacity-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .compact-capacity { min-width: 0; padding: 16px; border-left: 1px solid hsl(var(--border)); }
@@ -547,6 +565,10 @@ svg { width: 17px; height: 17px; stroke-width: 1.8; }
   .diagnosis-stats { grid-template-columns: 1fr; }
   .diagnosis-stats > div { border-left: 0; border-top: 1px solid hsl(var(--border)); }
   .diagnosis-stats > div:first-child { border-top: 0; }
+  .ai-diagnosis-section .section-header { align-items: start; gap: 12px; }
+  .ai-diagnosis-section .section-header .secondary-button { min-width: 132px; }
+  .ai-evidence-columns { grid-template-columns: 1fr; }
+  .ai-diagnosis-result footer { align-items: start; flex-direction: column; }
   .capacity-strip { grid-template-columns: 1fr; }
   .compact-capacity { border-left: 0; border-top: 1px solid hsl(var(--border)); }
   .compact-capacity:first-child { border-top: 0; }

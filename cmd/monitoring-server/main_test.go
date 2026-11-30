@@ -88,3 +88,38 @@ func TestOpenOperatorServiceRequiresOneAbsoluteSQLitePath(t *testing.T) {
 		t.Fatalf("mode=%v", info.Mode().Perm())
 	}
 }
+
+func TestOpenDiagnosisInferenceProviderRequiresCompleteSecretBackedConfiguration(t *testing.T) {
+	for _, key := range []string{"MONITOR_AI_DIAGNOSIS_ENDPOINT", "MONITOR_AI_DIAGNOSIS_MODEL", "MONITOR_AI_DIAGNOSIS_API_KEY_FILE"} {
+		t.Setenv(key, "")
+	}
+	provider, err := openDiagnosisInferenceProvider()
+	if err != nil || provider != nil {
+		t.Fatalf("provider=%v err=%v", provider, err)
+	}
+	t.Setenv("MONITOR_AI_DIAGNOSIS_ENDPOINT", "https://inference.example.invalid/v1/chat/completions")
+	if _, err = openDiagnosisInferenceProvider(); err == nil {
+		t.Fatal("partial AI diagnosis configuration accepted")
+	}
+	credentialPath := filepath.Join(t.TempDir(), "ai-credential")
+	if err = os.WriteFile(credentialPath, []byte("secret-value\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MONITOR_AI_DIAGNOSIS_MODEL", "model-safe")
+	t.Setenv("MONITOR_AI_DIAGNOSIS_API_KEY_FILE", credentialPath)
+	provider, err = openDiagnosisInferenceProvider()
+	if err != nil || provider == nil || provider.Model() != "model-safe" {
+		t.Fatalf("provider=%v err=%v", provider, err)
+	}
+}
+
+func TestReadDiagnosisCredentialBoundsInputWithoutLeakingSecretOrPath(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "private-ai-secret")
+	if err := os.WriteFile(path, []byte(strings.Repeat("s", 4097)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := readDiagnosisCredential(path)
+	if err == nil || strings.Contains(err.Error(), "ssss") || strings.Contains(err.Error(), path) {
+		t.Fatalf("err=%v", err)
+	}
+}
