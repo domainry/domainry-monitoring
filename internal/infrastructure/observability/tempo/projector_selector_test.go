@@ -233,3 +233,48 @@ func TestTraceDetailSelectorProjectsAuditEventWithoutAuditContent(t *testing.T) 
 		})
 	}
 }
+
+func TestTraceDetailSelectorProjectsLifecycleCleanupWithoutGovernanceContent(t *testing.T) {
+	for _, operation := range []string{"lifecycle.cleanup.enqueue", "lifecycle.cleanup.process"} {
+		t.Run(operation, func(t *testing.T) {
+			values := []keyValue{
+				{Key: "domainry.owner", Value: anyValue{StringValue: "lifecycle"}},
+				{Key: "domainry.module", Value: anyValue{StringValue: "lifecycle"}},
+				{Key: "domainry.operation.key", Value: anyValue{StringValue: operation}},
+				{Key: "domainry.operation.kind", Value: anyValue{StringValue: "execute"}},
+				{Key: "domainry.span.kind", Value: anyValue{StringValue: "lifecycle"}},
+				{Key: "domainry.execution_id", Value: anyValue{StringValue: "cleanup_0123456789abcdef0123456789abcdef"}},
+				{Key: "domainry.content.reference", Value: anyValue{StringValue: "cleanup:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
+				{Key: "workspace_id", Value: anyValue{StringValue: "workspace-secret"}},
+				{Key: "requested_by", Value: anyValue{StringValue: "actor-secret"}},
+				{Key: "owner_org_id", Value: anyValue{StringValue: "org-secret"}},
+				{Key: "policy_key", Value: anyValue{StringValue: "policy-secret"}},
+				{Key: "reason", Value: anyValue{StringValue: "reason-secret"}},
+				{Key: "checkpoint_value", Value: anyValue{StringValue: "checkpoint-secret"}},
+				{Key: "last_error", Value: anyValue{StringValue: "error-secret"}},
+				{Key: "trace_context", Value: anyValue{StringValue: "trace-secret"}},
+				{Key: "lease_owner", Value: anyValue{StringValue: "worker-secret"}},
+			}
+			if strings.HasSuffix(operation, ".process") {
+				values = append(values, keyValue{Key: "domainry.attempt", Value: anyValue{IntValue: []byte("3")}})
+			}
+			attributes := allowedAttributes(values)
+			selector := traceDetailSelector(attributes)
+			if selector == nil || selector.Owner != "lifecycle" || selector.OwnerExecutionID != "cleanup_0123456789abcdef0123456789abcdef" || selector.ContentReference != "cleanup:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" || selector.OperationKey != operation || selector.SpanKind != "lifecycle" || selector.Step != nil {
+				t.Fatalf("selector=%+v", selector)
+			}
+			if strings.HasSuffix(operation, ".process") {
+				if selector.Attempt == nil || *selector.Attempt != 3 {
+					t.Fatalf("process selector=%+v", selector)
+				}
+			} else if selector.Attempt != nil {
+				t.Fatalf("enqueue selector=%+v", selector)
+			}
+			for _, forbidden := range []string{"workspace_id", "requested_by", "owner_org_id", "policy_key", "reason", "checkpoint_value", "last_error", "trace_context", "lease_owner"} {
+				if _, projected := attributes[forbidden]; projected {
+					t.Fatalf("Lifecycle private field %q projected into trace attributes: %v", forbidden, attributes)
+				}
+			}
+		})
+	}
+}
