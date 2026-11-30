@@ -45,3 +45,14 @@ func TestDiagnoseCapacityComputesDrainETAForConvergingQueue(t *testing.T) {
 		t.Fatalf("diagnosis=%#v", diagnosis)
 	}
 }
+
+func TestDiagnoseCapacityWarnsWhenDatabaseWaitRisesBeforeSaturation(t *testing.T) {
+	now := time.Now().UTC()
+	diagnosis := DiagnoseCapacity(now, CapacityEvidence{
+		Key: "db_pool", Owner: "identity", ResourceKind: "db_pool", Availability: SignalAvailable,
+		ObservedAt: now, Freshness: time.Minute, Current: number(2), Limit: number(10), WaitRate: number(3), WaitTimeRateSeconds: number(.5),
+	})
+	if diagnosis.Severity != SeverityWarning || diagnosis.Code != "capacity.database_wait_rising" || diagnosis.Evidence.Headroom == nil || *diagnosis.Evidence.Headroom != 8 {
+		t.Fatalf("diagnosis=%#v", diagnosis)
+	}
+}

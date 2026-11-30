@@ -177,6 +177,8 @@ func (service *QueryService) ownerCapacityDiagnoses(ctx context.Context, now tim
 		MetricOwnerCapacityCompletionRate,
 		MetricOwnerCapacityBacklog,
 		MetricOwnerCapacityOldestAge,
+		MetricOwnerCapacityWaitRate,
+		MetricOwnerCapacityWaitTimeRate,
 		MetricOwnerCapacityDrainETA,
 		MetricOwnerCapacityExhaustionETA,
 	}
@@ -237,6 +239,8 @@ func (service *QueryService) ownerCapacityDiagnoses(ctx context.Context, now tim
 			CompletionRate:       sampleNumber(indexed[MetricOwnerCapacityCompletionRate], identity),
 			Backlog:              sampleNumber(indexed[MetricOwnerCapacityBacklog], identity),
 			OldestAgeSeconds:     sampleNumber(indexed[MetricOwnerCapacityOldestAge], identity),
+			WaitRate:             sampleNumber(indexed[MetricOwnerCapacityWaitRate], identity),
+			WaitTimeRateSeconds:  sampleNumber(indexed[MetricOwnerCapacityWaitTimeRate], identity),
 			DrainETASeconds:      sampleNumber(indexed[MetricOwnerCapacityDrainETA], identity),
 			ExhaustionETASeconds: sampleNumber(indexed[MetricOwnerCapacityExhaustionETA], identity),
 		}

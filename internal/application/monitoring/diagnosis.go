@@ -41,6 +41,8 @@ type CapacityEvidence struct {
 	CompletionRate       *float64           `json:"completion_rate,omitempty"`
 	Backlog              *float64           `json:"backlog,omitempty"`
 	OldestAgeSeconds     *float64           `json:"oldest_age_seconds,omitempty"`
+	WaitRate             *float64           `json:"wait_rate,omitempty"`
+	WaitTimeRateSeconds  *float64           `json:"wait_time_rate_seconds,omitempty"`
 	DrainETASeconds      *float64           `json:"drain_eta_seconds,omitempty"`
 	ExhaustionETASeconds *float64           `json:"exhaustion_eta_seconds,omitempty"`
 }
@@ -124,6 +126,12 @@ func DiagnoseCapacity(now time.Time, evidence CapacityEvidence) Diagnosis {
 		result.RootCause = "容量利用率已达到 80%"
 		result.Impact = "需要确认增长速度和下游余量"
 	}
+	if databasePoolCapacity(evidence.ResourceKind) && validNumber(evidence.WaitTimeRateSeconds) && *evidence.WaitTimeRateSeconds > .25 && result.Severity == SeverityNormal {
+		result.Severity, result.Code = SeverityWarning, "capacity.database_wait_rising"
+		result.Conclusion = fmt.Sprintf("数据库连接等待正在上升：每秒累计等待 %.3f 秒", *evidence.WaitTimeRateSeconds)
+		result.RootCause = "连接池虽未达到利用率阈值，但请求正在等待可用连接"
+		result.Impact = "数据库请求延迟会先于连接池完全耗尽而上升"
+	}
 	if validNumber(evidence.ArrivalRate) && validNumber(evidence.CompletionRate) && validNumber(evidence.Backlog) && *evidence.Backlog > 0 {
 		netGrowth := *evidence.ArrivalRate - *evidence.CompletionRate
 		if netGrowth >= 0 {
@@ -145,6 +153,10 @@ func DiagnoseCapacity(now time.Time, evidence CapacityEvidence) Diagnosis {
 		}
 	}
 	return result
+}
+
+func databasePoolCapacity(kind string) bool {
+	return kind == "db_pool" || kind == "database_pool"
 }
 
 func validNumber(value *float64) bool {

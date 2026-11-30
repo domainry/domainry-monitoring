@@ -133,6 +133,8 @@ func TestQueryServiceReadsTypedOwnerCapacityAndKeepsQueueKeysDistinct(t *testing
 		MetricOwnerCapacityEffectiveLimit: {Samples: []MetricSample{{Labels: capacityLabels, ObservedAt: now, Value: 128}}},
 		MetricOwnerCapacityHeadroom:       {Samples: []MetricSample{{Labels: capacityLabels, ObservedAt: now, Value: 32}}},
 		MetricOwnerCapacityUtilization:    {Samples: []MetricSample{{Labels: capacityLabels, ObservedAt: now, Value: .75}}},
+		MetricOwnerCapacityWaitRate:       {Samples: []MetricSample{{Labels: capacityLabels, ObservedAt: now, Value: 2}}},
+		MetricOwnerCapacityWaitTimeRate:   {Samples: []MetricSample{{Labels: capacityLabels, ObservedAt: now, Value: .4}}},
 		MetricQueueDepth: {Samples: []MetricSample{
 			{Labels: queueOne, ObservedAt: now, Value: 2},
 			{Labels: queueTwo, ObservedAt: now, Value: 3},
@@ -158,7 +160,7 @@ func TestQueryServiceReadsTypedOwnerCapacityAndKeepsQueueKeysDistinct(t *testing
 			break
 		}
 	}
-	if plane == nil || plane.Evidence.ResourceKind != "http_concurrency" || plane.Evidence.Current == nil || *plane.Evidence.Current != 96 || plane.Evidence.Limit == nil || *plane.Evidence.Limit != 128 {
+	if plane == nil || plane.Evidence.ResourceKind != "http_concurrency" || plane.Evidence.Current == nil || *plane.Evidence.Current != 96 || plane.Evidence.Limit == nil || *plane.Evidence.Limit != 128 || plane.Evidence.WaitRate == nil || *plane.Evidence.WaitRate != 2 || plane.Evidence.WaitTimeRateSeconds == nil || *plane.Evidence.WaitTimeRateSeconds != .4 {
 		t.Fatalf("plane capacity=%#v", plane)
 	}
 	queues := service.Queues(context.Background())

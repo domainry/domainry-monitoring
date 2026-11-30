@@ -51,6 +51,8 @@ var queryCatalog = map[monitoring.MetricQueryKey]string{
 	monitoring.MetricOwnerCapacityCompletionRate: `domainry_owner_capacity_completion_rate`,
 	monitoring.MetricOwnerCapacityBacklog:        `domainry_owner_capacity_backlog`,
 	monitoring.MetricOwnerCapacityOldestAge:      `domainry_owner_capacity_oldest_age_seconds`,
+	monitoring.MetricOwnerCapacityWaitRate:       `rate(domainry_owner_capacity_wait_total[5m])`,
+	monitoring.MetricOwnerCapacityWaitTimeRate:   `rate(domainry_owner_capacity_wait_duration_seconds_total[5m])`,
 	monitoring.MetricOwnerCapacityDrainETA:       `domainry_owner_capacity_drain_eta_seconds`,
 	monitoring.MetricOwnerCapacityExhaustionETA:  `domainry_owner_capacity_exhaustion_eta_seconds`,
 	monitoring.MetricRequestErrorRatio: `sum by (service_name) (rate(domainry_runtime_http_requests_total{status_class="5xx"}[5m]))

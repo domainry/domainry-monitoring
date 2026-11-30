@@ -25,6 +25,8 @@ const (
 	MetricOwnerCapacityCompletionRate MetricQueryKey = "owner_capacity_completion_rate"
 	MetricOwnerCapacityBacklog        MetricQueryKey = "owner_capacity_backlog"
 	MetricOwnerCapacityOldestAge      MetricQueryKey = "owner_capacity_oldest_age"
+	MetricOwnerCapacityWaitRate       MetricQueryKey = "owner_capacity_wait_rate"
+	MetricOwnerCapacityWaitTimeRate   MetricQueryKey = "owner_capacity_wait_time_rate"
 	MetricOwnerCapacityDrainETA       MetricQueryKey = "owner_capacity_drain_eta"
 	MetricOwnerCapacityExhaustionETA  MetricQueryKey = "owner_capacity_exhaustion_eta"
 	MetricRequestErrorRatio           MetricQueryKey = "request_error_ratio"
