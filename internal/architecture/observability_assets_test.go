@@ -94,8 +94,26 @@ func TestPrometheusScrapesMonitorThroughItsInternalOpsListener(t *testing.T) {
 			t.Fatalf("standalone target[%d]=%#v", index, standaloneGroups[index])
 		}
 	}
+	if standaloneGroups[0].Targets[0] != "host.docker.internal:8094" || standaloneGroups[0].Labels["service_name"] != "domainry-identity" {
+		t.Fatalf("Identity target must use its one fixed host listener: %#v", standaloneGroups[0])
+	}
+	if standaloneGroups[1].Targets[0] != "host.docker.internal:8095" || standaloneGroups[1].Labels["service_name"] != "domainry-agent" {
+		t.Fatalf("Agent target must use its one fixed host listener: %#v", standaloneGroups[1])
+	}
 	if standaloneGroups[3].Targets[0] != "host.docker.internal:8093" || standaloneGroups[3].Labels["service_name"] != "domainry-knowledge-saas" {
 		t.Fatalf("Knowledge headless target must use its one fixed host listener: %#v", standaloneGroups[3])
+	}
+	if standaloneGroups[4].Targets[0] != "host.docker.internal:8097" || standaloneGroups[4].Labels["service_name"] != "domainry-scheduler" {
+		t.Fatalf("Scheduler target must use its one fixed host listener: %#v", standaloneGroups[4])
+	}
+	if standaloneGroups[2].Targets[0] != "host.docker.internal:8096" || standaloneGroups[2].Labels["service_name"] != "domainry-integration" {
+		t.Fatalf("Integration target must use its one fixed host listener: %#v", standaloneGroups[2])
+	}
+	if standaloneGroups[5].Targets[0] != "host.docker.internal:8098" || standaloneGroups[5].Labels["service_name"] != "domainry-notification" {
+		t.Fatalf("Notification target must use its one fixed host listener: %#v", standaloneGroups[5])
+	}
+	if standaloneGroups[6].Targets[0] != "host.docker.internal:8099" || standaloneGroups[6].Labels["service_name"] != "domainry-delivery" {
+		t.Fatalf("Delivery target must use its one fixed host listener: %#v", standaloneGroups[6])
 	}
 	prometheus, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/prometheus/prometheus.yml"))
 	if err != nil {

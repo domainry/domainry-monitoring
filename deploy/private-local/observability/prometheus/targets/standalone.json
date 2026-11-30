@@ -1,6 +1,6 @@
 [
   {
-    "targets": ["domainry-identity:8083"],
+    "targets": ["host.docker.internal:8094"],
     "labels": {
       "deployment_environment": "local",
       "owner": "identity",
@@ -10,7 +10,7 @@
     }
   },
   {
-    "targets": ["domainry-agent:8090"],
+    "targets": ["host.docker.internal:8095"],
     "labels": {
       "deployment_environment": "local",
       "owner": "agent",
@@ -20,7 +20,7 @@
     }
   },
   {
-    "targets": ["domainry-integration:8080"],
+    "targets": ["host.docker.internal:8096"],
     "labels": {
       "deployment_environment": "local",
       "owner": "integration",
@@ -40,7 +40,7 @@
     }
   },
   {
-    "targets": ["domainry-scheduler:8080"],
+    "targets": ["host.docker.internal:8097"],
     "labels": {
       "deployment_environment": "local",
       "owner": "scheduler",
@@ -50,7 +50,7 @@
     }
   },
   {
-    "targets": ["domainry-notification:8080"],
+    "targets": ["host.docker.internal:8098"],
     "labels": {
       "deployment_environment": "local",
       "owner": "notification",
@@ -60,7 +60,7 @@
     }
   },
   {
-    "targets": ["domainry-delivery:8096"],
+    "targets": ["host.docker.internal:8099"],
     "labels": {
       "deployment_environment": "local",
       "owner": "delivery",
