@@ -175,3 +175,29 @@ func TestTraceDetailSelectorProjectsKnowledgePipelineWithoutDocumentOrPageConten
 		})
 	}
 }
+
+func TestTraceDetailSelectorProjectsMetadataProjectionWithoutDefinitionContent(t *testing.T) {
+	attributes := allowedAttributes([]keyValue{
+		{Key: "domainry.owner", Value: anyValue{StringValue: "metadata"}},
+		{Key: "domainry.module", Value: anyValue{StringValue: "metadata"}},
+		{Key: "domainry.operation.key", Value: anyValue{StringValue: "metadata.projection.sync"}},
+		{Key: "domainry.operation.kind", Value: anyValue{StringValue: "projection"}},
+		{Key: "domainry.span.kind", Value: anyValue{StringValue: "metadata"}},
+		{Key: "domainry.execution_id", Value: anyValue{StringValue: "metadataprojection_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
+		{Key: "domainry.content.reference", Value: anyValue{StringValue: "projection:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}},
+		{Key: "source_id", Value: anyValue{StringValue: "source-secret"}},
+		{Key: "definition_key", Value: anyValue{StringValue: "definition-secret"}},
+		{Key: "name", Value: anyValue{StringValue: "name-secret"}},
+		{Key: "payload_json", Value: anyValue{StringValue: `{"credential":"payload-secret"}`}},
+		{Key: "localized_text", Value: anyValue{StringValue: "localized-secret"}},
+	})
+	selector := traceDetailSelector(attributes)
+	if selector == nil || selector.Owner != "metadata" || selector.OwnerExecutionID != "metadataprojection_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" || selector.ContentReference != "projection:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" || selector.OperationKey != "metadata.projection.sync" || selector.SpanKind != "metadata" || selector.Attempt != nil || selector.Step != nil {
+		t.Fatalf("selector=%+v", selector)
+	}
+	for _, forbidden := range []string{"source_id", "definition_key", "name", "payload_json", "localized_text"} {
+		if _, projected := attributes[forbidden]; projected {
+			t.Fatalf("Metadata private field %q projected into trace attributes: %v", forbidden, attributes)
+		}
+	}
+}
