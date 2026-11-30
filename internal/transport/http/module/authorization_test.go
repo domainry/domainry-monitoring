@@ -112,3 +112,17 @@ func cloneMetricsPrincipal(source identitysdk.Principal) identitysdk.Principal {
 	clone.AccessBundle = &bundle
 	return clone
 }
+
+func addUnrestrictedPermission(source identitysdk.Principal, permission string) identitysdk.Principal {
+	result := cloneMetricsPrincipal(source)
+	resource, action, ok := permissionParts(permission)
+	if !ok {
+		return result
+	}
+	result.AccessBundle.FunctionGrants = append(result.AccessBundle.FunctionGrants, identitysdk.FunctionGrant{Resource: identitysdk.ResourceType(resource), Action: identitysdk.Action(action), Effect: identitysdk.EffectAllow})
+	result.AccessBundle.DataPolicies = append(result.AccessBundle.DataPolicies, identitysdk.DataPolicy{
+		Key: "data-" + strings.ReplaceAll(permission, ".", "-"), Resource: identitysdk.ResourceType(resource), Action: identitysdk.Action(action), Effect: identitysdk.EffectAllow,
+		DataScopes: []identitysdk.DataScope{identitysdk.DataScopeAll},
+	})
+	return result
+}

@@ -32,7 +32,7 @@ func TestSurfaceUsesMonitoringSDKHTTPContract(t *testing.T) {
 		t.Fatalf("adapter identity=%s/%s contract=%s/%s", adapter.Owner(), adapter.Name(), contract.Owner, contract.Name)
 	}
 	routes = adapter.Routes()
-	if len(routes) != 2 || routes[0].Pattern() != contract.Routes[0].Pattern() || routes[1].Pattern() != contract.Routes[1].Pattern() || routes[0].Action.Permission == nil || routes[0].Action.Permission.Key != monitoringsdk.ActionMonitoringSnapshotRead || routes[1].Action.Permission == nil || routes[1].Action.Permission.Key != monitoringsdk.ActionMonitoringTraceDetailRead {
+	if len(routes) != 3 || routes[0].Pattern() != contract.Routes[0].Pattern() || routes[1].Pattern() != contract.Routes[1].Pattern() || routes[2].Pattern() != contract.Routes[2].Pattern() || routes[0].Action.Permission == nil || routes[0].Action.Permission.Key != monitoringsdk.ActionMonitoringSnapshotRead || routes[1].Action.Permission == nil || routes[1].Action.Permission.Key != monitoringsdk.ActionMonitoringTraceDetailRead || routes[2].Action.Permission == nil || routes[2].Action.Permission.Key != monitoringsdk.ActionMonitoringControlExecute {
 		t.Fatalf("adapter routes=%#v", routes)
 	}
 	if err := modulehttp.ValidateAdapter(adapter); err != nil {
@@ -42,13 +42,19 @@ func TestSurfaceUsesMonitoringSDKHTTPContract(t *testing.T) {
 
 type snapshotBindingStub struct {
 	monitoringsdk.Binding
-	calls       int
-	detailCalls int
-	detailErr   error
+	calls        int
+	detailCalls  int
+	detailErr    error
+	controlCalls int
+	controlErr   error
+	snapshot     contract.ObservationEnvelope
 }
 
 func (binding *snapshotBindingStub) Snapshot(context.Context) (contract.ObservationEnvelope, error) {
 	binding.calls++
+	if binding.snapshot.ContractVersion != "" {
+		return binding.snapshot, nil
+	}
 	return contract.ObservationEnvelope{ContractVersion: contract.Version}, nil
 }
 
@@ -63,6 +69,18 @@ func (binding *snapshotBindingStub) ResolveTraceDetail(_ context.Context, reques
 		ContractVersion: contract.TraceDetailContractVersion, Owner: request.Owner, OwnerExecutionID: request.OwnerExecutionID,
 		ContentReference: request.ContentReference, SpanKind: request.SpanKind, Title: "Agent model", Redacted: true, RetrievedAt: time.Now().UTC(),
 		Sections: []contract.TraceDetailSection{{Key: "input", Label: "Input", MediaType: contract.TraceDetailMediaTypeText, Content: content, PayloadSHA256: hex.EncodeToString(digest[:]), OriginalBytes: int64(len(content))}},
+	}, nil
+}
+
+func (binding *snapshotBindingStub) ExecuteControl(_ context.Context, request contract.ControlRequest, _ contract.ControlPrincipal, _ string) (contract.ControlReceipt, error) {
+	binding.controlCalls++
+	if binding.controlErr != nil {
+		return contract.ControlReceipt{}, binding.controlErr
+	}
+	return contract.ControlReceipt{
+		ContractVersion: contract.ControlContractVersion, Owner: request.Owner, Control: request.Control,
+		ResourceType: request.ResourceType, ResourceID: request.ResourceID, OperationID: "operation-1",
+		Outcome: "succeeded", ExecutedAt: time.Now().UTC(),
 	}, nil
 }
 
@@ -143,5 +161,67 @@ func TestSurfaceProtectsSensitiveTraceDetailAndNeverUsesURLQuery(t *testing.T) {
 	}
 	if binding.detailCalls != 1 {
 		t.Fatalf("detail calls=%d want=1", binding.detailCalls)
+	}
+}
+
+func TestSurfaceExecutesOnlyDeclaredControlWithBothUnrestrictedPermissions(t *testing.T) {
+	now := time.Now().UTC()
+	descriptor := contract.SealOwnerDescriptor(contract.OwnerDescriptor{
+		Owner: "report", Module: "report", Service: "domainry-runtime", Topology: "module", FreshnessSeconds: 60,
+		ControlKeys: []string{"report.retry_snapshot"},
+	})
+	binding := &snapshotBindingStub{snapshot: contract.ObservationEnvelope{
+		ContractVersion: contract.Version, ObservedAt: now, RuntimeID: "runtime", Identity: contract.Identity{ServiceName: "domainry-runtime"},
+		Owners: []contract.OwnerObservation{{
+			Descriptor: descriptor, ObservedAt: now, Status: contract.OwnerStatusDegraded,
+			Capacities: []contract.CapacityObservation{}, Queues: []contract.QueueObservation{}, Dependencies: []contract.DependencyObservation{}, SLOInputs: []contract.SLOInput{},
+			Controls: []contract.ControlDescriptor{{Key: "report.retry_snapshot", Label: "Retry failed Report snapshot", Effect: "write", Risk: "medium", Permission: "report.snapshots.refresh"}},
+		}}, Errors: []contract.CollectionError{},
+	}}
+	adapter, err := NewAdapter(binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := contract.ControlRequest{ContractVersion: contract.ControlContractVersion, Owner: "report", Control: "report.retry_snapshot", ResourceType: "report", ResourceID: "sales", Reason: "Recover failed snapshot"}
+	payload, _ := json.Marshal(command)
+
+	request := httptest.NewRequest(http.MethodPost, "/monitoring/v2/controls/execute", bytes.NewReader(payload))
+	request.Header.Set("Idempotency-Key", "control-1")
+	unauthenticated := httptest.NewRecorder()
+	adapter.Handler().ServeHTTP(unauthenticated, request)
+	if unauthenticated.Code != http.StatusUnauthorized || binding.controlCalls != 0 {
+		t.Fatalf("unauthenticated status=%d calls=%d", unauthenticated.Code, binding.controlCalls)
+	}
+
+	globalOnly := metricsPrincipal(now, monitoringsdk.ActionMonitoringControlExecute, monitoringsdk.ActionMonitoringControlExecute, identitysdk.DataScopeAll)
+	request = httptest.NewRequest(http.MethodPost, "/monitoring/v2/controls/execute", bytes.NewReader(payload))
+	request.Header.Set("Idempotency-Key", "control-1")
+	request = request.WithContext(identitysdk.WithRequestIdentity(t.Context(), identitysdk.RequestIdentity{Principal: globalOnly}))
+	denied := httptest.NewRecorder()
+	adapter.Handler().ServeHTTP(denied, request)
+	if denied.Code != http.StatusForbidden || binding.controlCalls != 0 {
+		t.Fatalf("owner permission status=%d calls=%d body=%s", denied.Code, binding.controlCalls, denied.Body.String())
+	}
+
+	allowed := addUnrestrictedPermission(globalOnly, "report.snapshots.refresh")
+	request = httptest.NewRequest(http.MethodPost, "/monitoring/v2/controls/execute", bytes.NewReader(payload))
+	request.Header.Set("Idempotency-Key", "control-1")
+	request = request.WithContext(identitysdk.WithRequestIdentity(t.Context(), identitysdk.RequestIdentity{Principal: allowed}))
+	response := httptest.NewRecorder()
+	adapter.Handler().ServeHTTP(response, request)
+	if response.Code != http.StatusOK || binding.controlCalls != 1 || response.Header().Get("Cache-Control") != "no-store" || response.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("status=%d calls=%d headers=%v body=%s", response.Code, binding.controlCalls, response.Header(), response.Body.String())
+	}
+
+	unknown := command
+	unknown.Control = "report.unknown"
+	payload, _ = json.Marshal(unknown)
+	request = httptest.NewRequest(http.MethodPost, "/monitoring/v2/controls/execute", bytes.NewReader(payload))
+	request.Header.Set("Idempotency-Key", "control-2")
+	request = request.WithContext(identitysdk.WithRequestIdentity(t.Context(), identitysdk.RequestIdentity{Principal: allowed}))
+	notFound := httptest.NewRecorder()
+	adapter.Handler().ServeHTTP(notFound, request)
+	if notFound.Code != http.StatusNotFound || binding.controlCalls != 1 {
+		t.Fatalf("unknown status=%d calls=%d body=%s", notFound.Code, binding.controlCalls, notFound.Body.String())
 	}
 }

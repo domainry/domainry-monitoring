@@ -23,6 +23,10 @@ func (host hostStub) ResolveTraceDetail(context.Context, contract.TraceDetailReq
 	return contract.TraceDetail{}, contract.NewTraceDetailError(contract.TraceDetailErrorNotFound, nil)
 }
 
+func (host hostStub) ExecuteControl(context.Context, contract.ControlRequest, contract.ControlPrincipal, string) (contract.ControlReceipt, error) {
+	return contract.ControlReceipt{}, contract.NewControlError(contract.ControlErrorNotFound, nil)
+}
+
 type providerStub struct {
 	descriptor contract.OwnerDescriptor
 	at         time.Time
@@ -66,7 +70,7 @@ func TestModuleCollectsTypedSnapshot(t *testing.T) {
 	if err := modulehttp.ValidateAdapter(provider.HTTPAdapters()[0]); err != nil {
 		t.Fatal(err)
 	}
-	if descriptor := binding.Descriptor(); len(descriptor.Capabilities) != 2 || descriptor.Capabilities[1] != monitoringsdk.CapabilityTraceDetail {
+	if descriptor := binding.Descriptor(); len(descriptor.Capabilities) != 3 || descriptor.Capabilities[0] != monitoringsdk.CapabilityControl || descriptor.Capabilities[2] != monitoringsdk.CapabilityTraceDetail {
 		t.Fatalf("Monitoring capabilities=%v", descriptor.Capabilities)
 	}
 }

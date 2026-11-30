@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/domainry/domainry-foundation/httpresponse"
@@ -16,7 +18,7 @@ import (
 	monitoringcontract "github.com/domainry/domainry-monitoring-sdk/contract"
 )
 
-const traceDetailRequestMaxBytes = 16 << 10
+const moduleRequestMaxBytes = 16 << 10
 
 type adapter struct {
 	binding monitoringsdk.Binding
@@ -62,6 +64,7 @@ func NewAdapter(binding monitoringsdk.Binding) (modulehttp.Adapter, error) {
 	handlers := map[string]http.HandlerFunc{
 		monitoringsdk.ActionMonitoringSnapshotRead:    s.snapshot,
 		monitoringsdk.ActionMonitoringTraceDetailRead: s.traceDetail,
+		monitoringsdk.ActionMonitoringControlExecute:  s.executeControl,
 	}
 	for _, route := range routes {
 		handler, found := handlers[route.Action.Key]
@@ -112,7 +115,7 @@ func (s *adapter) traceDetail(w http.ResponseWriter, r *http.Request) {
 
 func decodeTraceDetailRequest(w http.ResponseWriter, r *http.Request) (monitoringcontract.TraceDetailRequest, error) {
 	var request monitoringcontract.TraceDetailRequest
-	r.Body = http.MaxBytesReader(w, r.Body, traceDetailRequestMaxBytes)
+	r.Body = http.MaxBytesReader(w, r.Body, moduleRequestMaxBytes)
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&request); err != nil {
@@ -122,6 +125,119 @@ func decodeTraceDetailRequest(w http.ResponseWriter, r *http.Request) (monitorin
 		return request, errors.New("Monitoring trace detail request has trailing JSON")
 	}
 	return request, nil
+}
+
+func (s *adapter) executeControl(w http.ResponseWriter, r *http.Request) {
+	principal, ok := identitysdk.PrincipalFromContext(r.Context())
+	if !ok {
+		writeModuleError(w, r, http.StatusUnauthorized, "backend.monitoring.authentication_required")
+		return
+	}
+	if !hasUnrestrictedPermission(principal, monitoringsdk.ActionMonitoringControlExecute, time.Now()) {
+		writeModuleError(w, r, http.StatusForbidden, "backend.monitoring.control_scope_denied")
+		return
+	}
+	idempotencyKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if err := monitoringcontract.ValidateControlIdempotencyKey(idempotencyKey); err != nil {
+		writeModuleError(w, r, http.StatusBadRequest, "backend.monitoring.control_idempotency_key_required")
+		return
+	}
+	request, err := decodeControlRequest(w, r)
+	if err != nil || request.Validate() != nil {
+		writeModuleError(w, r, http.StatusBadRequest, "backend.monitoring.control_invalid")
+		return
+	}
+	snapshot, err := s.binding.Snapshot(r.Context())
+	if err != nil {
+		writeModuleError(w, r, http.StatusServiceUnavailable, "backend.monitoring.control_catalog_unavailable")
+		return
+	}
+	control, status := declaredControl(snapshot, request.Owner, request.Control)
+	switch status {
+	case controlDeclarationUnavailable:
+		writeModuleError(w, r, http.StatusServiceUnavailable, "backend.monitoring.control_catalog_unavailable")
+		return
+	case controlDeclarationNotFound:
+		writeModuleError(w, r, http.StatusNotFound, "backend.monitoring.control_not_found")
+		return
+	}
+	if !hasUnrestrictedPermission(principal, control.Permission, time.Now()) {
+		writeModuleError(w, r, http.StatusForbidden, "backend.monitoring.control_owner_scope_denied")
+		return
+	}
+	receipt, err := s.binding.ExecuteControl(r.Context(), request, monitoringcontract.ControlPrincipal{
+		WorkspaceID: principal.WorkspaceID, SubjectID: principal.UserID, RoleKey: principal.RoleKey,
+		AuthorizationRevision: principal.AuthorizationRevision, RequestID: requestcontext.RequestIDOrNew(r.Context()),
+	}, idempotencyKey)
+	if err != nil {
+		status, code := controlFailure(err)
+		writeModuleError(w, r, status, code)
+		return
+	}
+	if err := receipt.ValidateFor(request); err != nil {
+		writeModuleError(w, r, http.StatusServiceUnavailable, "backend.monitoring.control_unavailable")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	httpresponse.WriteJSON(w, http.StatusOK, receipt)
+}
+
+func decodeControlRequest(w http.ResponseWriter, r *http.Request) (monitoringcontract.ControlRequest, error) {
+	var request monitoringcontract.ControlRequest
+	r.Body = http.MaxBytesReader(w, r.Body, moduleRequestMaxBytes)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&request); err != nil {
+		return request, err
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		return request, errors.New("Monitoring control request has trailing JSON")
+	}
+	return request, nil
+}
+
+type controlDeclarationStatus int
+
+const (
+	controlDeclarationFound controlDeclarationStatus = iota
+	controlDeclarationNotFound
+	controlDeclarationUnavailable
+)
+
+func declaredControl(snapshot monitoringcontract.ObservationEnvelope, owner, key string) (monitoringcontract.ControlDescriptor, controlDeclarationStatus) {
+	for _, observation := range snapshot.Owners {
+		if observation.Descriptor.Owner != owner {
+			continue
+		}
+		for _, control := range observation.Controls {
+			if control.Key == key {
+				return control, controlDeclarationFound
+			}
+		}
+		if slices.Contains(observation.Descriptor.ControlKeys, key) {
+			return monitoringcontract.ControlDescriptor{}, controlDeclarationUnavailable
+		}
+		return monitoringcontract.ControlDescriptor{}, controlDeclarationNotFound
+	}
+	return monitoringcontract.ControlDescriptor{}, controlDeclarationNotFound
+}
+
+func controlFailure(err error) (int, string) {
+	switch monitoringcontract.ControlErrorCodeOf(err) {
+	case monitoringcontract.ControlErrorInvalid:
+		return http.StatusBadRequest, "backend.monitoring.control_invalid"
+	case monitoringcontract.ControlErrorDenied:
+		return http.StatusForbidden, "backend.monitoring.control_denied"
+	case monitoringcontract.ControlErrorNotFound:
+		return http.StatusNotFound, "backend.monitoring.control_not_found"
+	case monitoringcontract.ControlErrorConflict, monitoringcontract.ControlErrorInProgress:
+		return http.StatusConflict, "backend.monitoring.control_conflict"
+	case monitoringcontract.ControlErrorAuditUnavailable:
+		return http.StatusServiceUnavailable, "backend.monitoring.control_audit_unavailable"
+	default:
+		return http.StatusServiceUnavailable, "backend.monitoring.control_unavailable"
+	}
 }
 
 func traceDetailFailure(err error) (int, string) {
