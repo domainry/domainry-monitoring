@@ -26,6 +26,26 @@ func TestTraceDetailSelectorProjectsSchedulerConsumerWithoutBusinessPayload(t *t
 	}
 }
 
+func TestTraceProjectorKeepsOnlyBoundedTopologyClassification(t *testing.T) {
+	attributes := allowedAttributes([]keyValue{
+		{Key: "domainry.span.kind", Value: anyValue{StringValue: "dependency"}},
+		{Key: "domainry.dependency.kind", Value: anyValue{StringValue: "remote_sdk"}},
+		{Key: "domainry.db.role", Value: anyValue{StringValue: "runtime"}},
+		{Key: "domainry.library", Value: anyValue{StringValue: "foundation"}},
+		{Key: "db.query.summary", Value: anyValue{StringValue: "SELECT secret FROM customer"}},
+		{Key: "url.full", Value: anyValue{StringValue: "https://example.test/?token=secret"}},
+	})
+	if attributes["domainry.span.kind"] != "dependency" || attributes["domainry.dependency.kind"] != "remote_sdk" || attributes["domainry.db.role"] != "runtime" || attributes["domainry.library"] != "foundation" {
+		t.Fatalf("topology classification=%v", attributes)
+	}
+	if _, ok := attributes["db.query.summary"]; ok {
+		t.Fatalf("SQL text projected: %v", attributes)
+	}
+	if _, ok := attributes["url.full"]; ok {
+		t.Fatalf("raw URL projected: %v", attributes)
+	}
+}
+
 func TestTraceDetailSelectorProjectsDataExchangeJobWithoutProviderPayload(t *testing.T) {
 	attributes := allowedAttributes([]keyValue{
 		{Key: "domainry.owner", Value: anyValue{StringValue: "data_exchange"}},

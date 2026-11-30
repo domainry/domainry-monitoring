@@ -6,6 +6,8 @@ github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc h1:U9qPSI2PIWSS1
 github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
 github.com/domainry/domainry-foundation v0.2.37 h1:5T+xZ0vxAUri3XxJGOdaAMaaaCqVD0rewY6gE2ixpD0=
 github.com/domainry/domainry-foundation v0.2.37/go.mod h1:gWwPHYvr28OkDqiLnQVCn18YyYd7zZUSVv0d/Q2VjG4=
+github.com/domainry/domainry-foundation v0.2.38 h1:o2ITHEviGN6AlCl/QjKqAiiI8LpnaiplGzIJq77kC6I=
+github.com/domainry/domainry-foundation v0.2.38/go.mod h1:gWwPHYvr28OkDqiLnQVCn18YyYd7zZUSVv0d/Q2VjG4=
 github.com/domainry/domainry-identity-sdk v0.1.46 h1:/aOqoobIq+jHUPxxLbB2sHIiGhde1xDlQfPC4dOhlyM=
 github.com/domainry/domainry-identity-sdk v0.1.46/go.mod h1:kijyPlL9snBfA42p63Ye1IbYL8H6r9UepJhFEFinuTQ=
 github.com/domainry/domainry-monitoring-sdk v0.2.8 h1:6FwsY2YhJP8s1Wz6u8c/1dfy5Kzm+b4OfpGKO+URpiA=
