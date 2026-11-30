@@ -278,3 +278,34 @@ func TestTraceDetailSelectorProjectsLifecycleCleanupWithoutGovernanceContent(t *
 		})
 	}
 }
+
+func TestTraceDetailSelectorProjectsIdentityPermissionSnapshotWithoutAuthorizationContent(t *testing.T) {
+	for _, operation := range []string{"identity.permission.reconcile", "identity.permission.reconcile.stage"} {
+		t.Run(operation, func(t *testing.T) {
+			attributes := allowedAttributes([]keyValue{
+				{Key: "domainry.owner", Value: anyValue{StringValue: "identity"}},
+				{Key: "domainry.module", Value: anyValue{StringValue: "identity"}},
+				{Key: "domainry.operation.key", Value: anyValue{StringValue: operation}},
+				{Key: "domainry.operation.kind", Value: anyValue{StringValue: "reconcile"}},
+				{Key: "domainry.span.kind", Value: anyValue{StringValue: "identity"}},
+				{Key: "domainry.execution_id", Value: anyValue{StringValue: "identitypermission_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
+				{Key: "domainry.content.reference", Value: anyValue{StringValue: "permission_snapshot:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}},
+				{Key: "source_owner", Value: anyValue{StringValue: "application-secret"}},
+				{Key: "permission_key", Value: anyValue{StringValue: "private.permission"}},
+				{Key: "definition_hash", Value: anyValue{StringValue: "definition-secret"}},
+				{Key: "label", Value: anyValue{StringValue: "label-secret"}},
+				{Key: "i18n_json", Value: anyValue{StringValue: `{"en":{"label":"localized-secret"}}`}},
+				{Key: "object_key", Value: anyValue{StringValue: "object-secret"}},
+			})
+			selector := traceDetailSelector(attributes)
+			if selector == nil || selector.Owner != "identity" || selector.OwnerExecutionID != "identitypermission_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" || selector.ContentReference != "permission_snapshot:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" || selector.OperationKey != operation || selector.SpanKind != "identity" || selector.Attempt != nil || selector.Step != nil {
+				t.Fatalf("selector=%+v", selector)
+			}
+			for _, forbidden := range []string{"source_owner", "permission_key", "definition_hash", "label", "i18n_json", "object_key"} {
+				if _, projected := attributes[forbidden]; projected {
+					t.Fatalf("Identity private field %q projected into trace attributes: %v", forbidden, attributes)
+				}
+			}
+		})
+	}
+}
