@@ -81,6 +81,31 @@ func TestSearchUsesBusinessExecutionCatalogWithoutUserFilters(t *testing.T) {
 	}
 }
 
+func TestSearchIntersectsCatalogAndTypedFiltersAtTraceScope(t *testing.T) {
+	end := time.Date(2026, 11, 30, 7, 30, 0, 0, time.UTC)
+	query, err := compileSearch(monitoring.TraceSearch{
+		Start: end.Add(-15 * time.Minute), End: end, Limit: 20,
+		Service: "domainry-runtime", SpanKind: "use_case", Model: "gpt-domainry", Tool: "search",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, spanSet := range []string{
+		"{ " + businessTracePredicate + " }",
+		`{ resource.service.name = "domainry-runtime" }`,
+		`{ span.domainry.span.kind = "use_case" }`,
+		`{ span.gen_ai.request.model = "gpt-domainry" }`,
+		`{ span.domainry.tool.name = "search" }`,
+	} {
+		if !strings.Contains(query, spanSet) {
+			t.Fatalf("TraceQL %q missing trace-scope spanset %q", query, spanSet)
+		}
+	}
+	if strings.Contains(query, businessTracePredicate+" &&") {
+		t.Fatalf("catalog and typed filters were incorrectly constrained to one span: %q", query)
+	}
+}
+
 func TestSearchPreservesTempoThreeMissingDurationAndInspectedCountAsUnknown(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, _ *http.Request) {
 		_, _ = response.Write([]byte(`{"traces":[{"traceID":"4bf92f3577b34da6a3ce929d0e0e4736","rootServiceName":"crm-runtime","rootTraceName":"select","startTimeUnixNano":"1795946400000000000","spanSets":[{"spans":[{"durationNanos":"54667"}]}]}],"metrics":{"inspectedBytes":"82219","completedJobs":1,"totalJobs":3}}`))

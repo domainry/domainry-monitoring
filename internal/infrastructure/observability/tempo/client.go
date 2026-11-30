@@ -172,8 +172,12 @@ func compileSearch(search monitoring.TraceSearch) (string, error) {
 	if search.Limit < 1 || search.Limit > maximumSearchLimit {
 		return "", fmt.Errorf("trace search limit must be between 1 and %d", maximumSearchLimit)
 	}
-	conditions := make([]string, 0, 11)
-	conditions = append(conditions, businessTracePredicate)
+	// TraceQL conditions inside one pair of braces must all match the same
+	// span. The catalog predicate normally matches the HTTP boundary while
+	// owner, model, tool, and use-case filters match inner spans. Keep each
+	// typed condition in its own spanset and intersect them at trace scope so
+	// a real multi-span execution remains searchable.
+	spanSets := []string{"{ " + businessTracePredicate + " }"}
 	for _, filter := range []struct {
 		field string
 		value string
@@ -194,14 +198,14 @@ func compileSearch(search monitoring.TraceSearch) (string, error) {
 		if !stableValue.MatchString(value) {
 			return "", fmt.Errorf("trace filter %s is invalid", filter.field)
 		}
-		conditions = append(conditions, filter.field+" = "+strconv.Quote(value))
+		spanSets = append(spanSets, "{ "+filter.field+" = "+strconv.Quote(value)+" }")
 	}
 	switch search.Status {
 	case "", monitoring.TraceStatusUnknown:
 	case monitoring.TraceStatusOK:
-		conditions = append(conditions, "span:status = ok")
+		spanSets = append(spanSets, "{ span:status = ok }")
 	case monitoring.TraceStatusError:
-		conditions = append(conditions, "span:status = error")
+		spanSets = append(spanSets, "{ span:status = error }")
 	default:
 		return "", errors.New("trace status filter is invalid")
 	}
@@ -209,12 +213,12 @@ func compileSearch(search monitoring.TraceSearch) (string, error) {
 		return "", errors.New("trace duration filter is invalid")
 	}
 	if search.MinimumDuration > 0 {
-		conditions = append(conditions, "trace:duration >= "+durationLiteral(search.MinimumDuration))
+		spanSets = append(spanSets, "{ trace:duration >= "+durationLiteral(search.MinimumDuration)+" }")
 	}
 	if search.MaximumDuration > 0 {
-		conditions = append(conditions, "trace:duration <= "+durationLiteral(search.MaximumDuration))
+		spanSets = append(spanSets, "{ trace:duration <= "+durationLiteral(search.MaximumDuration)+" }")
 	}
-	return "{ " + strings.Join(conditions, " && ") + " } | select(span.domainry.owner, span.domainry.module, span.domainry.execution_id, span.domainry.thread_id) with (most_recent = true)", nil
+	return strings.Join(spanSets, " && ") + " | select(span.domainry.owner, span.domainry.module, span.domainry.execution_id, span.domainry.thread_id) with (most_recent = true)", nil
 }
 
 func durationLiteral(value time.Duration) string {
