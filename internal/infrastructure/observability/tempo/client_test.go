@@ -50,7 +50,7 @@ func TestSearchCompilesBoundedFiltersAndProjectsStableSummaries(t *testing.T) {
 	}
 	query := <-queries
 	traceQL := query.Get("q")
-	for _, fragment := range []string{`resource.service.name = "domainry-runtime"`, `span.domainry.owner = "agent"`, `span:status = error`, `trace:duration >= 500ms`, `most_recent = true`} {
+	for _, fragment := range []string{businessTracePredicate, `resource.service.name = "domainry-runtime"`, `span.domainry.owner = "agent"`, `span:status = error`, `trace:duration >= 500ms`, `most_recent = true`} {
 		if !strings.Contains(traceQL, fragment) {
 			t.Fatalf("TraceQL %q missing %q", traceQL, fragment)
 		}
@@ -61,6 +61,22 @@ func TestSearchCompilesBoundedFiltersAndProjectsStableSummaries(t *testing.T) {
 	trace := result.Traces[0]
 	if trace.Owner != "agent" || trace.Module != "agent" || trace.OwnerExecutionID != "execution-42" || strings.Contains(strings.Join([]string{trace.Owner, trace.Module, trace.OwnerExecutionID}, " "), "secret") {
 		t.Fatalf("unsafe or incomplete trace metadata=%#v", trace)
+	}
+}
+
+func TestSearchUsesBusinessExecutionCatalogWithoutUserFilters(t *testing.T) {
+	end := time.Date(2026, 11, 30, 7, 30, 0, 0, time.UTC)
+	query, err := compileSearch(monitoring.TraceSearch{Start: end.Add(-15 * time.Minute), End: end, Limit: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(query, businessTracePredicate) || strings.Contains(query, "{}") {
+		t.Fatalf("default TraceQL did not use the business execution catalog: %q", query)
+	}
+	for _, probe := range []string{"/metrics", "/live", "/ready"} {
+		if !strings.Contains(query, probe) {
+			t.Fatalf("default TraceQL does not exclude probe %q: %q", probe, query)
+		}
 	}
 }
 

@@ -321,7 +321,7 @@ function TracesPage() {
   const loader = useCallback((signal: AbortSignal) => searchTraces(filters, signal), [filters])
   const { state, reload } = useResource(loader, [filters])
   return <div className="trace-page">
-    <section className="trace-callout"><GitBranch /><div><strong>Trace 详情直接复用 Grafana Tempo</strong><p>Grafana 已经提供 Span 树、瀑布、属性、service graph、exemplar 和 trace-to-logs。Monitor 只保留受控证据入口，不重复造一套。</p></div><a className="secondary-button" href="http://127.0.0.1:3300/explore" target="_blank" rel="noreferrer">打开 Grafana Explore <ExternalLink /></a></section>
+    <section className="trace-callout"><GitBranch /><div><strong>LangSmith 式执行列表，Grafana Tempo 查看完整链路</strong><p>这里默认只列业务 HTTP 与 Owner execution，排除 metrics、健康检查和无 Owner 的轮询噪声；Span 树、瀑布、属性、service graph、exemplar 和 trace-to-logs 继续复用 Grafana。</p></div><a className="secondary-button" href="http://127.0.0.1:3300/explore" target="_blank" rel="noreferrer">打开 Grafana Explore <ExternalLink /></a></section>
     <form className="trace-filter surface" onSubmit={(event) => { event.preventDefault(); setFilters({ ...draft }) }}>
       <label><span>时间范围</span><select value={draft.window} onChange={(event) => setDraft({ ...draft, window: event.target.value as TraceFilters["window"] })}><option value="15m">最近 15 分钟</option><option value="1h">最近 1 小时</option><option value="6h">最近 6 小时</option><option value="24h">最近 24 小时</option></select></label>
       <label><span>服务</span><input value={draft.service} onChange={(event) => setDraft({ ...draft, service: event.target.value })} placeholder="domainry-runtime" /></label>
@@ -335,7 +335,7 @@ function TracesPage() {
 }
 
 function TraceResults({ value, onReload }: { value: TraceSearchResult; onReload: () => void }) {
-  return <section className="surface trace-results"><SectionHeader kicker="TEMPO" title={`${value.traces.length} 条 Trace 摘要`} action={<span className="query-cost">扫描 {value.inspected_traces_known ? formatNumber(value.inspected_traces) : "未知"} traces · {formatBytes(value.inspected_bytes)}</span>} />{value.traces.length === 0 ? <EmptyState title="当前范围没有匹配 Trace" description="扩大时间范围或减少筛选；Trace 搜索有界且不会把空结果解释为系统健康。" action={<button className="secondary-button" onClick={onReload}>重新查询</button>} /> : <TraceRows traces={value.traces} expanded />}</section>
+  return <section className="surface trace-results"><SectionHeader kicker="TEMPO" title={`${value.traces.length} 条业务执行`} action={<span className="query-cost">扫描 {value.inspected_traces_known ? formatNumber(value.inspected_traces) : "未知"} traces · {formatBytes(value.inspected_bytes)}</span>} />{value.traces.length === 0 ? <EmptyState title="当前范围没有匹配的业务执行" description="扩大时间范围或减少筛选；Trace 搜索有界且不会把空结果解释为系统健康。" action={<button className="secondary-button" onClick={onReload}>重新查询</button>} /> : <TraceRows traces={value.traces} expanded />}</section>
 }
 
 function TraceRows({ traces, expanded = false }: { traces: TraceSummary[]; expanded?: boolean }) {

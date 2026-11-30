@@ -26,6 +26,10 @@ const (
 	defaultMaxResponseBytes = int64(16 << 20)
 	maximumSearchWindow     = 24 * time.Hour
 	maximumSearchLimit      = 200
+	// Domainry Monitor is an execution product, not a raw telemetry browser.
+	// Keep fixed operational probes and ownerless infrastructure polling out of
+	// the default list; Grafana Tempo remains available for expert raw queries.
+	businessTracePredicate = `((span.http.route != nil && span.http.route != "/metrics" && span.http.route != "/live" && span.http.route != "/ready") || span.domainry.owner != nil)`
 )
 
 var (
@@ -162,7 +166,8 @@ func compileSearch(search monitoring.TraceSearch) (string, error) {
 	if search.Limit < 1 || search.Limit > maximumSearchLimit {
 		return "", fmt.Errorf("trace search limit must be between 1 and %d", maximumSearchLimit)
 	}
-	conditions := make([]string, 0, 10)
+	conditions := make([]string, 0, 11)
+	conditions = append(conditions, businessTracePredicate)
 	for _, filter := range []struct {
 		field string
 		value string
@@ -201,9 +206,6 @@ func compileSearch(search monitoring.TraceSearch) (string, error) {
 	}
 	if search.MaximumDuration > 0 {
 		conditions = append(conditions, "trace:duration <= "+durationLiteral(search.MaximumDuration))
-	}
-	if len(conditions) == 0 {
-		return "{} with (most_recent = true)", nil
 	}
 	return "{ " + strings.Join(conditions, " && ") + " } with (most_recent = true)", nil
 }
