@@ -365,3 +365,34 @@ func TestTraceDetailSelectorProjectsDeliveryCommandWithoutCustomerOrIdempotencyC
 		}
 	}
 }
+
+func TestTraceDetailSelectorProjectsRuntimePublicationWithoutMessageOrDestinationContent(t *testing.T) {
+	attributes := allowedAttributes([]keyValue{
+		{Key: "domainry.owner", Value: anyValue{StringValue: "runtime"}},
+		{Key: "domainry.module", Value: anyValue{StringValue: "runtime"}},
+		{Key: "domainry.operation.key", Value: anyValue{StringValue: "runtime.publication.execute"}},
+		{Key: "domainry.operation.kind", Value: anyValue{StringValue: "publication"}},
+		{Key: "domainry.span.kind", Value: anyValue{StringValue: "runtime"}},
+		{Key: "domainry.execution_id", Value: anyValue{StringValue: "rtpub_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
+		{Key: "domainry.content.reference", Value: anyValue{StringValue: "runtime_publication:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}},
+		{Key: "domainry.attempt", Value: anyValue{IntValue: []byte("3")}},
+		{Key: "workspace_id", Value: anyValue{StringValue: "workspace-secret"}},
+		{Key: "message_id", Value: anyValue{StringValue: "message-secret"}},
+		{Key: "connector_key", Value: anyValue{StringValue: "connector-secret"}},
+		{Key: "connection_key", Value: anyValue{StringValue: "connection-secret"}},
+		{Key: "operation", Value: anyValue{StringValue: "operation-secret"}},
+		{Key: "payload_json", Value: anyValue{StringValue: `{"credential":"payload-secret"}`}},
+		{Key: "dedup_key", Value: anyValue{StringValue: "dedup-secret"}},
+		{Key: "response_ref", Value: anyValue{StringValue: "receipt-secret"}},
+		{Key: "lease_owner", Value: anyValue{StringValue: "lease-secret"}},
+	})
+	selector := traceDetailSelector(attributes)
+	if selector == nil || selector.Owner != "runtime" || selector.OwnerExecutionID != "rtpub_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" || selector.ContentReference != "runtime_publication:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" || selector.OperationKey != "runtime.publication.execute" || selector.SpanKind != "runtime" || selector.Attempt == nil || *selector.Attempt != 3 || selector.Step != nil {
+		t.Fatalf("selector=%+v", selector)
+	}
+	for _, forbidden := range []string{"workspace_id", "message_id", "connector_key", "connection_key", "operation", "payload_json", "dedup_key", "response_ref", "lease_owner"} {
+		if _, projected := attributes[forbidden]; projected {
+			t.Fatalf("Runtime private field %q projected into trace attributes: %v", forbidden, attributes)
+		}
+	}
+}
