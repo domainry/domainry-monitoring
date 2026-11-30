@@ -140,6 +140,9 @@ func TestPrometheusScrapesMonitorThroughItsInternalOpsListener(t *testing.T) {
 		`discovery.docker "domainry"`, `sys.env("DOMAINRY_BUSINESS_PROJECT")`,
 		`discovery.docker "monitoring"`, `sys.env("DOMAINRY_MONITORING_PROJECT")`,
 		`com.docker.compose.service=domainry-monitoring-server`, `loki.source.docker "monitoring"`,
+		`loki.source.file "host_runtime"`, `/var/log/domainry-host/**/*.log`,
+		`sys.env("DOMAINRY_HOST_LOG_SERVICE_NAME")`, `tail_from_end = true`, `loki.relabel "host_runtime"`,
+		`regex  = "filename"`, `action = "labeldrop"`,
 		`gitleaks_config    = "/etc/alloy/gitleaks.toml"`, `redact_with        = "[REDACTED]"`,
 	} {
 		if !strings.Contains(alloyText, required) {
@@ -158,6 +161,10 @@ func TestPrometheusScrapesMonitorThroughItsInternalOpsListener(t *testing.T) {
 	}
 	if !strings.Contains(string(compose), `./alloy/gitleaks.toml:/etc/alloy/gitleaks.toml:ro`) {
 		t.Fatal("Alloy custom Gitleaks policy is not mounted read-only")
+	}
+	if !strings.Contains(string(compose), `${DOMAINRY_HOST_LOG_DIRECTORY:-./alloy/host-logs}:/var/log/domainry-host:ro`) ||
+		!strings.Contains(string(compose), `DOMAINRY_HOST_LOG_SERVICE_NAME: ${DOMAINRY_HOST_LOG_SERVICE_NAME:-domainry-runtime}`) {
+		t.Fatal("Alloy host Runtime log source is not bounded by an explicit read-only directory and stable service label")
 	}
 }
 

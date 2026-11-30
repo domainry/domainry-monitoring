@@ -78,12 +78,19 @@ Product entry points:
 Domainry Monitor owns capacity, diagnosis, alerts, and runbook navigation. Grafana owns the Tempo trace tree, waterfall, span inspector, service graph, exemplar, and trace-to-logs views; Monitor opens it through server-generated bounded deep links instead of duplicating or embedding the Grafana UI.
 
 Alloy discovers the configured business Compose project plus only the Monitor
-Server container from this observability project. Prometheus, Grafana, Tempo,
-Loki, Collector, Alertmanager, and Alloy infrastructure logs are deliberately
-excluded from the product log stream. Secret filtering extends Alloy's pinned
-Gitleaks defaults with `alloy/gitleaks.toml`, so JSON fields whose names contain
-authorization, cookie, credential, password, secret, or token are replaced
-with `[REDACTED]` before Loki ingestion.
+Server container from this observability project. It also tails one optional
+host Runtime log directory through the same secret-filter/classification/budget
+pipeline. Set `DOMAINRY_HOST_LOG_DIRECTORY` to the absolute Runtime log
+directory and `DOMAINRY_HOST_LOG_SERVICE_NAME` to its stable service name before
+recreating the existing Alloy service; the default empty directory under
+`alloy/host-logs` prevents accidental host-wide file discovery. New files start
+at their end and Alloy persists positions, so enabling the source does not
+backfill an unbounded local history. Prometheus, Grafana, Tempo, Loki, Collector,
+Alertmanager, and Alloy infrastructure logs are deliberately excluded from the
+product log stream. Secret filtering extends Alloy's pinned Gitleaks defaults
+with `alloy/gitleaks.toml`, so JSON fields whose names contain authorization,
+cookie, credential, password, secret, or token are replaced with `[REDACTED]`
+before Loki ingestion.
 
 All host-published ports bind to loopback by default. Set a strong
 `GRAFANA_ADMIN_PASSWORD`. The Compose file deliberately enables

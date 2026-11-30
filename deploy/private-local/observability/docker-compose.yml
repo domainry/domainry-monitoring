@@ -139,6 +139,7 @@ services:
     environment:
       DOMAINRY_BUSINESS_PROJECT: ${DOMAINRY_BUSINESS_PROJECT:-domainry-local}
       DOMAINRY_MONITORING_PROJECT: domainry-monitoring-local
+      DOMAINRY_HOST_LOG_SERVICE_NAME: ${DOMAINRY_HOST_LOG_SERVICE_NAME:-domainry-runtime}
     command:
       - run
       - --server.http.listen-addr=0.0.0.0:12345
@@ -147,6 +148,7 @@ services:
     volumes:
       - ./alloy/config.alloy:/etc/alloy/config.alloy:ro
       - ./alloy/gitleaks.toml:/etc/alloy/gitleaks.toml:ro
+      - ${DOMAINRY_HOST_LOG_DIRECTORY:-./alloy/host-logs}:/var/log/domainry-host:ro
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - alloy-data:/var/lib/alloy/data
     ports:

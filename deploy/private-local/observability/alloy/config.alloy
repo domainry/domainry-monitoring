@@ -51,6 +51,29 @@ loki.source.docker "monitoring" {
 	forward_to    = [loki.secretfilter.domainry.receiver]
 }
 
+loki.source.file "host_runtime" {
+	targets = [{
+		__path__              = "/var/log/domainry-host/**/*.log",
+		service_name          = sys.env("DOMAINRY_HOST_LOG_SERVICE_NAME"),
+		deployment_environment = "local",
+	}]
+	forward_to   = [loki.relabel.host_runtime.receiver]
+	tail_from_end = true
+	file_match {
+		enabled           = true
+		ignore_older_than = "24h"
+		sync_period       = "5s"
+	}
+}
+
+loki.relabel "host_runtime" {
+	forward_to = [loki.secretfilter.domainry.receiver]
+	rule {
+		regex  = "filename"
+		action = "labeldrop"
+	}
+}
+
 loki.secretfilter "domainry" {
 	forward_to         = [loki.process.classify.receiver]
 	redact_with        = "[REDACTED]"
