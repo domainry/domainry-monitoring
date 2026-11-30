@@ -309,3 +309,31 @@ func TestTraceDetailSelectorProjectsIdentityPermissionSnapshotWithoutAuthorizati
 		})
 	}
 }
+
+func TestTraceDetailSelectorProjectsPlaneDeliveryWithoutManifestOrArtifactIdentity(t *testing.T) {
+	attributes := allowedAttributes([]keyValue{
+		{Key: "domainry.owner", Value: anyValue{StringValue: "plane"}},
+		{Key: "domainry.module", Value: anyValue{StringValue: "plane"}},
+		{Key: "domainry.operation.key", Value: anyValue{StringValue: "plane.application_delivery.resolve"}},
+		{Key: "domainry.operation.kind", Value: anyValue{StringValue: "resolve"}},
+		{Key: "domainry.span.kind", Value: anyValue{StringValue: "plane"}},
+		{Key: "domainry.execution_id", Value: anyValue{StringValue: "planedelivery_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
+		{Key: "domainry.content.reference", Value: anyValue{StringValue: "delivery_manifest:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}},
+		{Key: "go_modules", Value: anyValue{StringValue: `{"github.com/private/secret":"v1.0.0"}`}},
+		{Key: "artifact_filename", Value: anyValue{StringValue: "private-artifact.tar.gz"}},
+		{Key: "artifact_path", Value: anyValue{StringValue: "/private/releases/private-artifact.tar.gz"}},
+		{Key: "artifact_sha256", Value: anyValue{StringValue: "artifact-secret"}},
+		{Key: "manifest_json", Value: anyValue{StringValue: `{"credential":"manifest-secret"}`}},
+		{Key: "workspace_id", Value: anyValue{StringValue: "workspace-secret"}},
+		{Key: "access_token", Value: anyValue{StringValue: "token-secret"}},
+	})
+	selector := traceDetailSelector(attributes)
+	if selector == nil || selector.Owner != "plane" || selector.OwnerExecutionID != "planedelivery_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" || selector.ContentReference != "delivery_manifest:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" || selector.OperationKey != "plane.application_delivery.resolve" || selector.SpanKind != "plane" || selector.Attempt != nil || selector.Step != nil {
+		t.Fatalf("selector=%+v", selector)
+	}
+	for _, forbidden := range []string{"go_modules", "artifact_filename", "artifact_path", "artifact_sha256", "manifest_json", "workspace_id", "access_token"} {
+		if _, projected := attributes[forbidden]; projected {
+			t.Fatalf("Plane private field %q projected into trace attributes: %v", forbidden, attributes)
+		}
+	}
+}
