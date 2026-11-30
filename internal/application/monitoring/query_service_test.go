@@ -108,3 +108,55 @@ func TestQueryServicePreservesUnknownWhenMetricsFail(t *testing.T) {
 		}
 	}
 }
+
+func TestQueryServiceReadsTypedOwnerCapacityAndKeepsQueueKeysDistinct(t *testing.T) {
+	now := time.Date(2026, 11, 30, 4, 45, 0, 0, time.UTC)
+	capacityLabels := map[string]string{
+		"owner": "plane", "service_name": "domainry-plane", "instance": "plane:8283", "key": "http_concurrency", "unit": "requests",
+	}
+	availabilityLabels := map[string]string{
+		"owner": "plane", "service_name": "domainry-plane", "instance": "plane:8283", "kind": "capacity", "key": "http_concurrency", "availability": "available",
+	}
+	queueOne := map[string]string{"owner": "plane", "service_name": "domainry-plane", "instance": "plane:8283", "key": "bootstrap"}
+	queueTwo := map[string]string{"owner": "plane", "service_name": "domainry-plane", "instance": "plane:8283", "key": "delivery"}
+	metrics := metricReaderStub{results: map[MetricQueryKey]InstantMetricResult{
+		MetricOwnerCapacityAvailability:   {Samples: []MetricSample{{Labels: availabilityLabels, ObservedAt: now, Value: 1}}},
+		MetricOwnerCapacityCurrent:        {Samples: []MetricSample{{Labels: capacityLabels, ObservedAt: now, Value: 96}}},
+		MetricOwnerCapacityEffectiveLimit: {Samples: []MetricSample{{Labels: capacityLabels, ObservedAt: now, Value: 128}}},
+		MetricOwnerCapacityHeadroom:       {Samples: []MetricSample{{Labels: capacityLabels, ObservedAt: now, Value: 32}}},
+		MetricOwnerCapacityUtilization:    {Samples: []MetricSample{{Labels: capacityLabels, ObservedAt: now, Value: .75}}},
+		MetricQueueDepth: {Samples: []MetricSample{
+			{Labels: queueOne, ObservedAt: now, Value: 2},
+			{Labels: queueTwo, ObservedAt: now, Value: 3},
+		}},
+		MetricQueueOldestAge: {Samples: []MetricSample{
+			{Labels: queueOne, ObservedAt: now, Value: 10},
+			{Labels: queueTwo, ObservedAt: now, Value: 20},
+		}},
+	}}
+	service, err := NewQueryService(QueryDependencies{Metrics: metrics, Alerts: alertReaderStub{}, Traces: traceReaderStub{}, Logs: logReaderStub{}, Links: linkBuilderStub{}, Now: func() time.Time { return now }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	capacity := service.Capacity(context.Background())
+	var plane *Diagnosis
+	for index := range capacity.Diagnoses {
+		if capacity.Diagnoses[index].Evidence.Owner == "plane" {
+			plane = &capacity.Diagnoses[index]
+			break
+		}
+	}
+	if plane == nil || plane.Evidence.ResourceKind != "http_concurrency" || plane.Evidence.Current == nil || *plane.Evidence.Current != 96 || plane.Evidence.Limit == nil || *plane.Evidence.Limit != 128 {
+		t.Fatalf("plane capacity=%#v", plane)
+	}
+	queues := service.Queues(context.Background())
+	if len(queues.Queues) != 2 || queues.Queues[0].Key != "bootstrap" || queues.Queues[1].Key != "delivery" {
+		t.Fatalf("queues=%#v", queues.Queues)
+	}
+	services := service.Services(context.Background())
+	for _, item := range services.Items {
+		if item.Owner == "plane" && (item.CapacityCount != 1 || item.QueueCount != 2 || item.AvailableCount != 3) {
+			t.Fatalf("plane services item=%#v", item)
+		}
+	}
+}

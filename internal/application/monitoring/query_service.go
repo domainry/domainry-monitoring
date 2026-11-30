@@ -122,6 +122,7 @@ type PipelineSnapshot struct {
 
 func (service *QueryService) Capacity(ctx context.Context) CapacitySnapshot {
 	now := service.now().UTC()
+	diagnoses := service.ownerCapacityDiagnoses(ctx, now)
 	definitions := []struct {
 		key          string
 		kind         string
@@ -132,11 +133,12 @@ func (service *QueryService) Capacity(ctx context.Context) CapacitySnapshot {
 		{key: "runtime_process", kind: "process_concurrency", owner: "runtime", currentQuery: MetricProcessCapacityCurrent, limitQuery: MetricProcessCapacityLimit},
 		{key: "runtime_database_pool", kind: "database_pool", owner: "runtime", currentQuery: MetricDatabasePoolCurrent, limitQuery: MetricDatabasePoolLimit},
 	}
-	diagnoses := make([]Diagnosis, 0, len(definitions))
-	for _, definition := range definitions {
-		current, currentErr := service.metrics.Instant(ctx, definition.currentQuery, now)
-		limit, limitErr := service.metrics.Instant(ctx, definition.limitQuery, now)
-		diagnoses = append(diagnoses, diagnoseMetricPair(now, definition.key, definition.kind, definition.owner, current, limit, errors.Join(currentErr, limitErr))...)
+	if !hasOwnerCapacity(diagnoses, "runtime") {
+		for _, definition := range definitions {
+			current, currentErr := service.metrics.Instant(ctx, definition.currentQuery, now)
+			limit, limitErr := service.metrics.Instant(ctx, definition.limitQuery, now)
+			diagnoses = append(diagnoses, diagnoseMetricPair(now, definition.key, definition.kind, definition.owner, current, limit, errors.Join(currentErr, limitErr))...)
+		}
 	}
 	sort.Slice(diagnoses, func(left, right int) bool {
 		leftRank, rightRank := severityRank(diagnoses[left].Severity), severityRank(diagnoses[right].Severity)
@@ -146,6 +148,130 @@ func (service *QueryService) Capacity(ctx context.Context) CapacitySnapshot {
 		return diagnoses[left].Evidence.Key < diagnoses[right].Evidence.Key
 	})
 	return CapacitySnapshot{GeneratedAt: now, Diagnoses: diagnoses}
+}
+
+func (service *QueryService) ownerCapacityDiagnoses(ctx context.Context, now time.Time) []Diagnosis {
+	queryKeys := []MetricQueryKey{
+		MetricOwnerCapacityAvailability,
+		MetricOwnerCapacityCurrent,
+		MetricOwnerCapacityLimit,
+		MetricOwnerCapacityEffectiveLimit,
+		MetricOwnerCapacityHeadroom,
+		MetricOwnerCapacityUtilization,
+		MetricOwnerCapacityArrivalRate,
+		MetricOwnerCapacityCompletionRate,
+		MetricOwnerCapacityBacklog,
+		MetricOwnerCapacityOldestAge,
+		MetricOwnerCapacityDrainETA,
+		MetricOwnerCapacityExhaustionETA,
+	}
+	indexed := make(map[MetricQueryKey]map[string]MetricSample, len(queryKeys))
+	identities := map[string]struct{}{}
+	var queryErr error
+	for _, queryKey := range queryKeys {
+		result, err := service.metrics.Instant(ctx, queryKey, now)
+		if err != nil {
+			queryErr = errors.Join(queryErr, err)
+			continue
+		}
+		indexed[queryKey] = metricSamplesByIdentity(result.Samples)
+		for identity := range indexed[queryKey] {
+			identities[identity] = struct{}{}
+		}
+	}
+	if len(identities) == 0 {
+		if queryErr != nil {
+			return []Diagnosis{DiagnoseCapacity(now, CapacityEvidence{Key: "owner_capacities", Owner: "unknown", ResourceKind: "capacity", Availability: SignalUnknown})}
+		}
+		return nil
+	}
+	ordered := make([]string, 0, len(identities))
+	for identity := range identities {
+		ordered = append(ordered, identity)
+	}
+	sort.Strings(ordered)
+	diagnoses := make([]Diagnosis, 0, len(ordered))
+	for _, identity := range ordered {
+		labels, observedAt := ownerCapacityIdentity(indexed, queryKeys, identity)
+		owner := firstNonEmpty(labels["owner"], "unknown")
+		capacityKey := firstNonEmpty(labels["key"], "capacity")
+		evidenceKey := capacityKey
+		if serviceName := labels["service_name"]; serviceName != "" {
+			evidenceKey += ":" + serviceName
+		}
+		if instance := labels["instance"]; instance != "" {
+			evidenceKey += ":" + instance
+		}
+		availability := SignalUnknown
+		if sample, found := indexed[MetricOwnerCapacityAvailability][identity]; found {
+			availability = signalAvailability(sample.Labels["availability"])
+		} else if _, found := indexed[MetricOwnerCapacityCurrent][identity]; found {
+			availability = SignalAvailable
+		}
+		effectiveLimit := sampleNumber(indexed[MetricOwnerCapacityEffectiveLimit], identity)
+		if effectiveLimit == nil {
+			effectiveLimit = sampleNumber(indexed[MetricOwnerCapacityLimit], identity)
+		}
+		evidence := CapacityEvidence{
+			Key: evidenceKey, Owner: owner, Service: labels["service_name"], Module: labels["module"], ResourceKind: capacityKey,
+			Availability: availability, ObservedAt: observedAt, Freshness: time.Minute,
+			Current: sampleNumber(indexed[MetricOwnerCapacityCurrent], identity), Limit: effectiveLimit,
+			Headroom:             sampleNumber(indexed[MetricOwnerCapacityHeadroom], identity),
+			UtilizationRatio:     sampleNumber(indexed[MetricOwnerCapacityUtilization], identity),
+			ArrivalRate:          sampleNumber(indexed[MetricOwnerCapacityArrivalRate], identity),
+			CompletionRate:       sampleNumber(indexed[MetricOwnerCapacityCompletionRate], identity),
+			Backlog:              sampleNumber(indexed[MetricOwnerCapacityBacklog], identity),
+			OldestAgeSeconds:     sampleNumber(indexed[MetricOwnerCapacityOldestAge], identity),
+			DrainETASeconds:      sampleNumber(indexed[MetricOwnerCapacityDrainETA], identity),
+			ExhaustionETASeconds: sampleNumber(indexed[MetricOwnerCapacityExhaustionETA], identity),
+		}
+		diagnoses = append(diagnoses, DiagnoseCapacity(now, evidence))
+	}
+	return diagnoses
+}
+
+func ownerCapacityIdentity(indexed map[MetricQueryKey]map[string]MetricSample, queryKeys []MetricQueryKey, identity string) (map[string]string, time.Time) {
+	labels := map[string]string{}
+	var observedAt time.Time
+	for _, queryKey := range queryKeys {
+		sample, found := indexed[queryKey][identity]
+		if !found {
+			continue
+		}
+		if len(labels) == 0 {
+			labels = sample.Labels
+		}
+		if observedAt.IsZero() || sample.ObservedAt.Before(observedAt) {
+			observedAt = sample.ObservedAt
+		}
+	}
+	return labels, observedAt
+}
+
+func sampleNumber(samples map[string]MetricSample, identity string) *float64 {
+	sample, found := samples[identity]
+	if !found {
+		return nil
+	}
+	return number(sample.Value)
+}
+
+func signalAvailability(value string) SignalAvailability {
+	switch SignalAvailability(value) {
+	case SignalAvailable, SignalUnknown, SignalStale, SignalNotConfigured:
+		return SignalAvailability(value)
+	default:
+		return SignalUnknown
+	}
+}
+
+func hasOwnerCapacity(diagnoses []Diagnosis, owner string) bool {
+	for _, diagnosis := range diagnoses {
+		if diagnosis.Evidence.Owner == owner {
+			return true
+		}
+	}
+	return false
 }
 
 func diagnoseMetricPair(now time.Time, key, kind, owner string, current, limit InstantMetricResult, queryErr error) []Diagnosis {
@@ -193,7 +319,7 @@ func diagnoseMetricPair(now time.Time, key, kind, owner string, current, limit I
 func metricSamplesByIdentity(samples []MetricSample) map[string]MetricSample {
 	result := make(map[string]MetricSample, len(samples))
 	for _, sample := range samples {
-		keys := []string{"owner", "service_name", "runtime_id", "module", "instance", "resource_kind", "queue", "queue_key"}
+		keys := []string{"owner", "service_name", "runtime_id", "module", "instance", "resource_kind", "key", "queue", "queue_key"}
 		var identity strings.Builder
 		for _, key := range keys {
 			identity.WriteString(key)
@@ -224,7 +350,7 @@ func (service *QueryService) Queues(ctx context.Context) QueueSnapshot {
 	for _, identity := range identities {
 		depthSample := depthByIdentity[identity]
 		queue := QueueEvidence{
-			Key:   firstNonEmpty(depthSample.Labels["queue"], depthSample.Labels["queue_key"], "queue"),
+			Key:   firstNonEmpty(depthSample.Labels["key"], depthSample.Labels["queue"], depthSample.Labels["queue_key"], "queue"),
 			Owner: firstNonEmpty(depthSample.Labels["owner"], "unknown"), Service: depthSample.Labels["service_name"], Module: depthSample.Labels["module"],
 			Availability: SignalAvailable, ObservedAt: depthSample.ObservedAt, Depth: number(depthSample.Value),
 		}
