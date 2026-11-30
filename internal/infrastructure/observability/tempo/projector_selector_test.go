@@ -201,3 +201,35 @@ func TestTraceDetailSelectorProjectsMetadataProjectionWithoutDefinitionContent(t
 		}
 	}
 }
+
+func TestTraceDetailSelectorProjectsAuditEventWithoutAuditContent(t *testing.T) {
+	for _, operation := range []string{"audit.event.append", "audit.event.stage"} {
+		t.Run(operation, func(t *testing.T) {
+			attributes := allowedAttributes([]keyValue{
+				{Key: "domainry.owner", Value: anyValue{StringValue: "audit"}},
+				{Key: "domainry.module", Value: anyValue{StringValue: "audit"}},
+				{Key: "domainry.operation.key", Value: anyValue{StringValue: operation}},
+				{Key: "domainry.operation.kind", Value: anyValue{StringValue: "append"}},
+				{Key: "domainry.span.kind", Value: anyValue{StringValue: "audit"}},
+				{Key: "domainry.execution_id", Value: anyValue{StringValue: "audevt_0123456789abcdef0123456789abcdef"}},
+				{Key: "domainry.content.reference", Value: anyValue{StringValue: "event:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
+				{Key: "workspace_id", Value: anyValue{StringValue: "workspace-secret"}},
+				{Key: "actor_id", Value: anyValue{StringValue: "actor-secret"}},
+				{Key: "record_id", Value: anyValue{StringValue: "record-secret"}},
+				{Key: "summary", Value: anyValue{StringValue: "summary-secret"}},
+				{Key: "metadata_json", Value: anyValue{StringValue: `{"credential":"metadata-secret"}`}},
+				{Key: "before_json", Value: anyValue{StringValue: "before-secret"}},
+				{Key: "after_json", Value: anyValue{StringValue: "after-secret"}},
+			})
+			selector := traceDetailSelector(attributes)
+			if selector == nil || selector.Owner != "audit" || selector.OwnerExecutionID != "audevt_0123456789abcdef0123456789abcdef" || selector.ContentReference != "event:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" || selector.OperationKey != operation || selector.SpanKind != "audit" || selector.Attempt != nil || selector.Step != nil {
+				t.Fatalf("selector=%+v", selector)
+			}
+			for _, forbidden := range []string{"workspace_id", "actor_id", "record_id", "summary", "metadata_json", "before_json", "after_json"} {
+				if _, projected := attributes[forbidden]; projected {
+					t.Fatalf("Audit private field %q projected into trace attributes: %v", forbidden, attributes)
+				}
+			}
+		})
+	}
+}
