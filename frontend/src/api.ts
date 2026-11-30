@@ -1,5 +1,6 @@
 import type {
   AlertView,
+  ControlInventory,
   Diagnosis,
   OwnerInventory,
   Overview,
@@ -50,6 +51,10 @@ export function readCapacity(signal?: AbortSignal) {
 
 export function readServices(signal?: AbortSignal) {
   return request<OwnerInventory>("/api/monitoring/v2/services", signal)
+}
+
+export function readControls(signal?: AbortSignal) {
+  return request<ControlInventory>("/api/monitoring/v2/controls", signal)
 }
 
 export function readQueues(signal?: AbortSignal) {

@@ -35,6 +35,8 @@ func (reader productMetricReader) Instant(_ context.Context, key monitoring.Metr
 		return result, nil
 	case monitoring.MetricTargetHealth:
 		return monitoring.InstantMetricResult{Availability: monitoring.SignalAvailable, Samples: []monitoring.MetricSample{{Labels: map[string]string{"job": "domainry-targets"}, ObservedAt: reader.at, Value: 1}}}, nil
+	case monitoring.MetricOwnerControlInfo:
+		return monitoring.InstantMetricResult{Availability: monitoring.SignalAvailable, Samples: []monitoring.MetricSample{{Labels: map[string]string{"owner": "agent", "module": "agent", "service_name": "domainry-runtime", "key": "retry", "label": "Retry Agent task", "effect": "write", "risk": "high", "permission": "agent.operations.retry"}, ObservedAt: reader.at, Value: 1}}}, nil
 	default:
 		return monitoring.InstantMetricResult{}, nil
 	}
@@ -114,6 +116,11 @@ func TestProductReadAPIRequiresAuthUnlessLocalReadOnlyIsExplicit(t *testing.T) {
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"capacities"`) || !strings.Contains(response.Body.String(), `"pipeline"`) {
 		t.Fatalf("local status=%d body=%s", response.Code, response.Body.String())
 	}
+	controls := httptest.NewRecorder()
+	local.Routes().ServeHTTP(controls, httptest.NewRequest(http.MethodGet, "/api/monitoring/v2/controls", nil))
+	if controls.Code != http.StatusOK || !strings.Contains(controls.Body.String(), `"permission":"agent.operations.retry"`) || !strings.Contains(controls.Body.String(), `"availability":"available"`) {
+		t.Fatalf("controls status=%d body=%s", controls.Code, controls.Body.String())
+	}
 }
 
 func testProductGuard(permissions map[string]bool) ProductGuard {
@@ -188,6 +195,7 @@ func TestProductRoutesDeclareExactPermissions(t *testing.T) {
 		{path: "/api/monitoring/v2/overview", permission: monitoring.PermissionOverviewRead},
 		{path: "/api/monitoring/v2/services", permission: monitoring.PermissionOverviewRead},
 		{path: "/api/monitoring/v2/modules", permission: monitoring.PermissionOverviewRead},
+		{path: "/api/monitoring/v2/controls", permission: monitoring.PermissionOverviewRead},
 		{path: "/api/monitoring/v2/capacities", permission: monitoring.PermissionCapacityRead},
 		{path: "/api/monitoring/v2/queues", permission: monitoring.PermissionCapacityRead},
 		{path: "/api/monitoring/v2/diagnoses", permission: monitoring.PermissionOverviewRead},

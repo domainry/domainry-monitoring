@@ -56,6 +56,11 @@ var queryCatalog = map[monitoring.MetricQueryKey]string{
 	monitoring.MetricOwnerCapacityGrowthRate:     `clamp_min(deriv(domainry_owner_capacity_current{key=~".*(storage|disk).*"}[6h]), 0)`,
 	monitoring.MetricOwnerCapacityDrainETA:       `domainry_owner_capacity_drain_eta_seconds`,
 	monitoring.MetricOwnerCapacityExhaustionETA:  `domainry_owner_capacity_exhaustion_eta_seconds`,
+	// Target discovery labels the process owner (for example runtime). When a
+	// module exports its own source-owned owner label Prometheus preserves that
+	// value as exported_owner. Restore it before aggregating capabilities so a
+	// Report control can never be presented as a Runtime control.
+	monitoring.MetricOwnerControlInfo: `max by (owner,module,key,label,effect,risk,permission,service_name) (label_replace(domainry_owner_control_info == 1, "owner", "$1", "exported_owner", "(.+)"))`,
 	monitoring.MetricRequestErrorRatio: `sum by (service_name) (rate(domainry_runtime_http_requests_total{status_class="5xx"}[5m]))
       / clamp_min(sum by (service_name) (rate(domainry_runtime_http_requests_total[5m])), 0.001)`,
 	monitoring.MetricRequestLatencyP95: `histogram_quantile(0.95,

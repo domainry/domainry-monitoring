@@ -15,7 +15,20 @@ RUN apk add --no-cache git openssh-client \
 ENV GOPRIVATE=github.com/domainry/* GONOSUMDB=github.com/domainry/*
 WORKDIR /src
 COPY go.mod go.sum ./
-RUN --mount=type=ssh go mod download
+# Local enterprise development normally forwards SSH. Codex/Desktop sessions
+# may instead expose an authenticated GitHub token without an SSH identity; the
+# optional BuildKit secret is consumed in this layer only and removed from git
+# config before the layer is committed.
+RUN --mount=type=ssh --mount=type=secret,id=github_token,required=false \
+    if [ -s /run/secrets/github_token ]; then \
+      git config --global --unset-all url."ssh://git@ssh.github.com:443/domainry/".insteadOf || true; \
+      token="$(cat /run/secrets/github_token)"; \
+      git config --global url."https://x-access-token:${token}@github.com/domainry/".insteadOf "https://github.com/domainry/"; \
+    fi \
+    && go mod download \
+    && if [ -n "${token:-}" ]; then \
+      git config --global --unset-all url."https://x-access-token:${token}@github.com/domainry/".insteadOf; \
+    fi
 COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/domainry-monitoring ./cmd/monitoring-server
 

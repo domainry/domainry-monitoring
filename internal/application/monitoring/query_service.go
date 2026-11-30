@@ -4,10 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 )
+
+var controlStableKey = regexp.MustCompile(`^[a-z][a-z0-9_-]*(?:\.[a-z][a-z0-9_-]*)*$`)
 
 type MetricReader interface {
 	Instant(context.Context, MetricQueryKey, time.Time) (InstantMetricResult, error)
@@ -122,12 +126,32 @@ type OwnerSummary struct {
 	Severity       Severity `json:"severity"`
 	CapacityCount  int      `json:"capacity_count"`
 	QueueCount     int      `json:"queue_count"`
+	ControlCount   int      `json:"control_count"`
 	AvailableCount int      `json:"available_count"`
 }
 
 type OwnerInventory struct {
 	GeneratedAt time.Time      `json:"generated_at"`
 	Items       []OwnerSummary `json:"items"`
+}
+
+type ControlEvidence struct {
+	Key          string             `json:"key"`
+	Owner        string             `json:"owner"`
+	Service      string             `json:"service,omitempty"`
+	Module       string             `json:"module,omitempty"`
+	Label        string             `json:"label"`
+	Effect       string             `json:"effect"`
+	Risk         string             `json:"risk"`
+	Permission   string             `json:"permission"`
+	ObservedAt   time.Time          `json:"observed_at,omitempty,omitzero"`
+	Availability SignalAvailability `json:"availability"`
+}
+
+type ControlInventory struct {
+	GeneratedAt  time.Time          `json:"generated_at"`
+	Availability SignalAvailability `json:"availability"`
+	Controls     []ControlEvidence  `json:"controls"`
 }
 
 type PipelineSnapshot struct {
@@ -452,9 +476,62 @@ func (service *QueryService) Modules(ctx context.Context) OwnerInventory {
 	return service.ownerInventory(ctx, true)
 }
 
+func (service *QueryService) Controls(ctx context.Context) ControlInventory {
+	now := service.now().UTC()
+	result, err := service.metrics.Instant(ctx, MetricOwnerControlInfo, now)
+	if err != nil {
+		return ControlInventory{GeneratedAt: now, Availability: SignalUnknown, Controls: []ControlEvidence{}}
+	}
+	controls := make([]ControlEvidence, 0, len(result.Samples))
+	for _, sample := range result.Samples {
+		labels := sample.Labels
+		if sample.Value != 1 || !validControlLabels(labels) {
+			continue
+		}
+		controls = append(controls, ControlEvidence{
+			Key: labels["key"], Owner: labels["owner"], Service: labels["service_name"], Module: labels["module"],
+			Label: strings.TrimSpace(labels["label"]), Effect: labels["effect"], Risk: labels["risk"], Permission: labels["permission"],
+			ObservedAt: sample.ObservedAt, Availability: SignalAvailable,
+		})
+	}
+	sort.Slice(controls, func(left, right int) bool {
+		if controls[left].Owner != controls[right].Owner {
+			return controls[left].Owner < controls[right].Owner
+		}
+		if controls[left].Key != controls[right].Key {
+			return controls[left].Key < controls[right].Key
+		}
+		return controls[left].Service < controls[right].Service
+	})
+	availability := result.Availability
+	if len(controls) == 0 {
+		availability = SignalUnknown
+	}
+	return ControlInventory{GeneratedAt: now, Availability: availability, Controls: controls}
+}
+
+func validControlLabels(labels map[string]string) bool {
+	label := strings.TrimSpace(labels["label"])
+	if !controlStableKey.MatchString(labels["owner"]) || !controlStableKey.MatchString(labels["key"]) ||
+		!controlStableKey.MatchString(labels["permission"]) || label == "" || len(label) > 96 ||
+		strings.IndexFunc(label, unicode.IsControl) >= 0 || labels["effect"] != "write" {
+		return false
+	}
+	if labels["risk"] != "low" && labels["risk"] != "medium" && labels["risk"] != "high" {
+		return false
+	}
+	for _, optional := range []string{"module", "service_name"} {
+		if labels[optional] != "" && !controlStableKey.MatchString(labels[optional]) {
+			return false
+		}
+	}
+	return true
+}
+
 func (service *QueryService) ownerInventory(ctx context.Context, byModule bool) OwnerInventory {
 	capacity := service.Capacity(ctx)
 	queues := service.Queues(ctx)
+	controls := service.Controls(ctx)
 	items := map[string]*OwnerSummary{}
 	ensure := func(owner, serviceName, module string) *OwnerSummary {
 		group := serviceName
@@ -487,6 +564,13 @@ func (service *QueryService) ownerInventory(ctx context.Context, byModule bool) 
 		}
 		if queueSeverity := queueSeverity(queue); severityRank(queueSeverity) > severityRank(item.Severity) {
 			item.Severity = queueSeverity
+		}
+	}
+	for _, control := range controls.Controls {
+		item := ensure(control.Owner, control.Service, control.Module)
+		item.ControlCount++
+		if control.Availability == SignalAvailable {
+			item.AvailableCount++
 		}
 	}
 	result := make([]OwnerSummary, 0, len(items))

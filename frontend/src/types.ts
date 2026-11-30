@@ -34,12 +34,32 @@ export interface OwnerSummary {
   severity: Severity
   capacity_count: number
   queue_count: number
+  control_count: number
   available_count: number
 }
 
 export interface OwnerInventory {
   generated_at: string
   items: OwnerSummary[]
+}
+
+export interface ControlEvidence {
+  key: string
+  owner: string
+  service?: string
+  module?: string
+  label: string
+  effect: "write"
+  risk: "low" | "medium" | "high"
+  permission: string
+  observed_at?: string
+  availability: Availability
+}
+
+export interface ControlInventory {
+  generated_at: string
+  availability: Availability
+  controls: ControlEvidence[]
 }
 
 export interface QueueEvidence {

@@ -195,6 +195,45 @@ func TestQueryServicePreservesUnknownQueueAvailabilityAndState(t *testing.T) {
 	}
 }
 
+func TestQueryServiceProjectsOnlyValidSourceOwnedControls(t *testing.T) {
+	now := time.Date(2026, 11, 30, 8, 0, 0, 0, time.UTC)
+	metrics := metricReaderStub{results: map[MetricQueryKey]InstantMetricResult{
+		MetricOwnerControlInfo: {Availability: SignalAvailable, Samples: []MetricSample{
+			{Labels: map[string]string{"owner": "scheduler", "module": "scheduler", "service_name": "domainry-runtime", "key": "redrive", "label": "Redrive Scheduler dead letters", "effect": "write", "risk": "high", "permission": "scheduler.operations.redrive"}, ObservedAt: now, Value: 1},
+			{Labels: map[string]string{"owner": "agent", "module": "agent", "service_name": "domainry-runtime", "key": "pause", "label": "Pause Agent processing", "effect": "write", "risk": "medium", "permission": "agent.operations.pause"}, ObservedAt: now.Add(-time.Second), Value: 1},
+			{Labels: map[string]string{"owner": "agent", "key": "retry", "label": "Unsafe", "effect": "read", "risk": "high", "permission": "agent.operations.retry"}, ObservedAt: now, Value: 1},
+			{Labels: map[string]string{"owner": "agent", "key": "resume", "label": "Resume", "effect": "write", "risk": "medium", "permission": "bad permission"}, ObservedAt: now, Value: 1},
+		}},
+	}}
+	service, err := NewQueryService(QueryDependencies{Metrics: metrics, Alerts: alertReaderStub{}, Traces: traceReaderStub{}, Logs: logReaderStub{}, Links: linkBuilderStub{}, Now: func() time.Time { return now }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inventory := service.Controls(context.Background())
+	if inventory.Availability != SignalAvailable || len(inventory.Controls) != 2 || inventory.Controls[0].Owner != "agent" || inventory.Controls[0].Key != "pause" || inventory.Controls[1].Owner != "scheduler" || inventory.Controls[1].Permission != "scheduler.operations.redrive" {
+		t.Fatalf("controls=%#v", inventory)
+	}
+	services := service.Services(context.Background())
+	for _, item := range services.Items {
+		if item.Owner == "agent" && (item.ControlCount != 1 || item.AvailableCount != 1) {
+			t.Fatalf("agent owner summary=%#v", item)
+		}
+	}
+}
+
+func TestQueryServiceKeepsMissingControlEvidenceUnknown(t *testing.T) {
+	now := time.Date(2026, 11, 30, 8, 15, 0, 0, time.UTC)
+	metrics := metricReaderStub{results: map[MetricQueryKey]InstantMetricResult{}, errors: map[MetricQueryKey]error{MetricOwnerControlInfo: errors.New("backend unavailable")}}
+	service, err := NewQueryService(QueryDependencies{Metrics: metrics, Alerts: alertReaderStub{}, Traces: traceReaderStub{}, Logs: logReaderStub{}, Links: linkBuilderStub{}, Now: func() time.Time { return now }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inventory := service.Controls(context.Background())
+	if inventory.Availability != SignalUnknown || len(inventory.Controls) != 0 {
+		t.Fatalf("controls=%#v", inventory)
+	}
+}
+
 func TestOverviewPromotesGrowingQueueToWarning(t *testing.T) {
 	now := time.Date(2026, 11, 30, 6, 45, 0, 0, time.UTC)
 	labels := map[string]string{

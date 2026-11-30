@@ -30,6 +30,7 @@ const (
 	MetricOwnerCapacityGrowthRate     MetricQueryKey = "owner_capacity_growth_rate"
 	MetricOwnerCapacityDrainETA       MetricQueryKey = "owner_capacity_drain_eta"
 	MetricOwnerCapacityExhaustionETA  MetricQueryKey = "owner_capacity_exhaustion_eta"
+	MetricOwnerControlInfo            MetricQueryKey = "owner_control_info"
 	MetricRequestErrorRatio           MetricQueryKey = "request_error_ratio"
 	MetricRequestLatencyP95           MetricQueryKey = "request_latency_p95"
 	MetricQueueAvailability           MetricQueryKey = "queue_availability"
