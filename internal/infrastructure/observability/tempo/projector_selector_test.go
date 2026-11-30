@@ -396,3 +396,33 @@ func TestTraceDetailSelectorProjectsRuntimePublicationWithoutMessageOrDestinatio
 		}
 	}
 }
+
+func TestTraceDetailSelectorProjectsIMMessageWithoutConversationContent(t *testing.T) {
+	attributes := allowedAttributes([]keyValue{
+		{Key: "domainry.owner", Value: anyValue{StringValue: "im"}},
+		{Key: "domainry.module", Value: anyValue{StringValue: "im"}},
+		{Key: "domainry.operation.key", Value: anyValue{StringValue: "im.message.append"}},
+		{Key: "domainry.operation.kind", Value: anyValue{StringValue: "message"}},
+		{Key: "domainry.span.kind", Value: anyValue{StringValue: "im"}},
+		{Key: "domainry.execution_id", Value: anyValue{StringValue: "immsg_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
+		{Key: "domainry.content.reference", Value: anyValue{StringValue: "im_message:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}},
+		{Key: "workspace_id", Value: anyValue{StringValue: "workspace-secret"}},
+		{Key: "subject_id", Value: anyValue{StringValue: "subject-secret"}},
+		{Key: "thread_id", Value: anyValue{StringValue: "thread-secret"}},
+		{Key: "client_message_id", Value: anyValue{StringValue: "idempotency-secret"}},
+		{Key: "body_text", Value: anyValue{StringValue: "message-secret"}},
+		{Key: "payload_json", Value: anyValue{StringValue: `{"credential":"payload-secret"}`}},
+		{Key: "content_type", Value: anyValue{StringValue: "application/vnd.secret+json"}},
+		{Key: "tag", Value: anyValue{StringValue: "tag-secret"}},
+		{Key: "file_id", Value: anyValue{StringValue: "file-secret"}},
+	})
+	selector := traceDetailSelector(attributes)
+	if selector == nil || selector.Owner != "im" || selector.OwnerExecutionID != "immsg_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" || selector.ContentReference != "im_message:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" || selector.OperationKey != "im.message.append" || selector.SpanKind != "im" || selector.Attempt != nil || selector.Step != nil {
+		t.Fatalf("selector=%+v", selector)
+	}
+	for _, forbidden := range []string{"workspace_id", "subject_id", "thread_id", "client_message_id", "body_text", "payload_json", "content_type", "tag", "file_id"} {
+		if _, projected := attributes[forbidden]; projected {
+			t.Fatalf("IM private field %q projected into trace attributes: %v", forbidden, attributes)
+		}
+	}
+}
