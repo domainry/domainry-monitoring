@@ -21,6 +21,7 @@ export interface CapacityEvidence {
   oldest_age_seconds?: number
   wait_rate?: number
   wait_time_rate_seconds?: number
+  growth_rate?: number
   drain_eta_seconds?: number
   exhaustion_eta_seconds?: number
 }

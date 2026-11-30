@@ -3,6 +3,7 @@ package monitoring
 import (
 	"fmt"
 	"math"
+	"strings"
 	"time"
 )
 
@@ -43,6 +44,7 @@ type CapacityEvidence struct {
 	OldestAgeSeconds     *float64           `json:"oldest_age_seconds,omitempty"`
 	WaitRate             *float64           `json:"wait_rate,omitempty"`
 	WaitTimeRateSeconds  *float64           `json:"wait_time_rate_seconds,omitempty"`
+	GrowthRate           *float64           `json:"growth_rate,omitempty"`
 	DrainETASeconds      *float64           `json:"drain_eta_seconds,omitempty"`
 	ExhaustionETASeconds *float64           `json:"exhaustion_eta_seconds,omitempty"`
 }
@@ -132,6 +134,11 @@ func DiagnoseCapacity(now time.Time, evidence CapacityEvidence) Diagnosis {
 		result.RootCause = "连接池虽未达到利用率阈值，但请求正在等待可用连接"
 		result.Impact = "数据库请求延迟会先于连接池完全耗尽而上升"
 	}
+	if storageCapacity(evidence.ResourceKind) && validPositive(evidence.GrowthRate) && validNumber(result.Evidence.Headroom) {
+		eta := *result.Evidence.Headroom / *evidence.GrowthRate
+		result.Evidence.ExhaustionETASeconds = number(eta)
+		result.Conclusion += fmt.Sprintf("；按 6 小时增长趋势约 %.0f 秒后耗尽", eta)
+	}
 	if validNumber(evidence.ArrivalRate) && validNumber(evidence.CompletionRate) && validNumber(evidence.Backlog) && *evidence.Backlog > 0 {
 		netGrowth := *evidence.ArrivalRate - *evidence.CompletionRate
 		if netGrowth >= 0 {
@@ -157,6 +164,10 @@ func DiagnoseCapacity(now time.Time, evidence CapacityEvidence) Diagnosis {
 
 func databasePoolCapacity(kind string) bool {
 	return kind == "db_pool" || kind == "database_pool"
+}
+
+func storageCapacity(kind string) bool {
+	return strings.Contains(kind, "storage") || strings.Contains(kind, "disk")
 }
 
 func validNumber(value *float64) bool {

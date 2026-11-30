@@ -56,3 +56,14 @@ func TestDiagnoseCapacityWarnsWhenDatabaseWaitRisesBeforeSaturation(t *testing.T
 		t.Fatalf("diagnosis=%#v", diagnosis)
 	}
 }
+
+func TestDiagnoseCapacityComputesStorageTimeToFullFromPositiveTrend(t *testing.T) {
+	now := time.Now().UTC()
+	diagnosis := DiagnoseCapacity(now, CapacityEvidence{
+		Key: "object_storage", Owner: "knowledge", ResourceKind: "object_storage", Availability: SignalAvailable,
+		ObservedAt: now, Freshness: time.Minute, Current: number(90), Limit: number(100), GrowthRate: number(2),
+	})
+	if diagnosis.Evidence.ExhaustionETASeconds == nil || *diagnosis.Evidence.ExhaustionETASeconds != 5 {
+		t.Fatalf("diagnosis=%#v", diagnosis)
+	}
+}
