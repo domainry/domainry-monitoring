@@ -10,11 +10,16 @@ import (
 
 type metricReaderStub struct {
 	results map[MetricQueryKey]InstantMetricResult
+	ranges  map[MetricQueryKey]RangeMetricResult
 	errors  map[MetricQueryKey]error
 }
 
 func (stub metricReaderStub) Instant(_ context.Context, key MetricQueryKey, _ time.Time) (InstantMetricResult, error) {
 	return stub.results[key], stub.errors[key]
+}
+
+func (stub metricReaderStub) Range(_ context.Context, key MetricQueryKey, _, _ time.Time, _ time.Duration) (RangeMetricResult, error) {
+	return stub.ranges[key], stub.errors[key]
 }
 
 type alertReaderStub struct {

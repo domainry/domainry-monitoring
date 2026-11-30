@@ -109,6 +109,20 @@ func TestOwnerControlInfoUsesFixedAggregationAndPreservesPolicyLabels(t *testing
 	}
 }
 
+func TestOwnerCapacityAndQueueQueriesRestoreSourceOwnedOwner(t *testing.T) {
+	for _, key := range []monitoring.MetricQueryKey{
+		monitoring.MetricOwnerCapacityCurrent,
+		monitoring.MetricOwnerCapacityEffectiveLimit,
+		monitoring.MetricQueueDepth,
+		monitoring.MetricQueueState,
+	} {
+		query := queryCatalog[key]
+		if !strings.Contains(query, "label_replace") || !strings.Contains(query, `"exported_owner"`) {
+			t.Fatalf("query %s does not restore source-owned owner: %q", key, query)
+		}
+	}
+}
+
 func TestRangeRejectsUnboundedInputAndProjectsMatrix(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 		_ = json.NewEncoder(response).Encode(map[string]any{

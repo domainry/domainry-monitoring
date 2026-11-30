@@ -1,5 +1,6 @@
 import type {
   AlertCenter,
+  CapacityDailyReport,
   ControlInventory,
   Diagnosis,
   OwnerInventory,
@@ -49,6 +50,10 @@ export function readOverview(signal?: AbortSignal) {
 
 export function readCapacity(signal?: AbortSignal) {
   return request<{ generated_at: string; diagnoses: Diagnosis[] }>("/api/monitoring/v2/capacities", signal)
+}
+
+export function readCapacityReport(signal?: AbortSignal) {
+  return request<CapacityDailyReport>("/api/monitoring/v2/capacity-report", signal)
 }
 
 export function readServices(signal?: AbortSignal) {

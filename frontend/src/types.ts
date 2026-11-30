@@ -26,6 +26,48 @@ export interface CapacityEvidence {
   exhaustion_eta_seconds?: number
 }
 
+export interface CapacityTrendPoint {
+  observed_at: string
+  current?: number
+  limit?: number
+  headroom?: number
+  utilization_ratio?: number
+}
+
+export interface CapacityDailyItem {
+  key: string
+  owner: string
+  service?: string
+  module?: string
+  resource_kind: string
+  unit?: string
+  availability: Availability
+  trend: "rising" | "stable" | "falling" | "unknown"
+  sample_count: number
+  expected_sample_count: number
+  coverage_ratio: number
+  current?: number
+  limit?: number
+  peak_current?: number
+  change?: number
+  growth_per_hour?: number
+  exhaustion_eta_seconds?: number
+  exhaustion_at?: string
+  points: CapacityTrendPoint[]
+}
+
+export interface CapacityDailyReport {
+  generated_at: string
+  window_start: string
+  window_end: string
+  step_seconds: number
+  availability: Availability
+  rising_count: number
+  unknown_count: number
+  predicted_exhaustion_count: number
+  items: CapacityDailyItem[]
+}
+
 export interface OwnerSummary {
   key: string
   owner: string

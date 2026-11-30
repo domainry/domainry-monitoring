@@ -43,6 +43,7 @@ Identity-protected product endpoints:
 - `GET /api/monitoring/v2/capacities`
 - `GET /api/monitoring/v2/queues`
 - `GET /api/monitoring/v2/diagnoses`
+- `GET /api/monitoring/v2/capacity-report`
 - `GET /api/monitoring/v2/alerts`
 - `GET /api/monitoring/v2/traces`
 - `GET /api/monitoring/v2/traces/{traceID}/link`

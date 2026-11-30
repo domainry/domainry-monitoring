@@ -46,6 +46,18 @@ func (reader productMetricReader) Instant(_ context.Context, key monitoring.Metr
 	}
 }
 
+func (reader productMetricReader) Range(_ context.Context, key monitoring.MetricQueryKey, start, _ time.Time, _ time.Duration) (monitoring.RangeMetricResult, error) {
+	if key != monitoring.MetricOwnerCapacityCurrent && key != monitoring.MetricOwnerCapacityEffectiveLimit && key != monitoring.MetricOwnerCapacityLimit {
+		return monitoring.RangeMetricResult{}, nil
+	}
+	labels := map[string]string{"owner": "runtime", "service_name": "domainry-runtime", "instance": "runtime:8083", "key": "http_process", "unit": "requests"}
+	value := 4.0
+	if key != monitoring.MetricOwnerCapacityCurrent {
+		value = 10
+	}
+	return monitoring.RangeMetricResult{Availability: monitoring.SignalAvailable, Series: []monitoring.MetricSeries{{Labels: labels, Samples: []monitoring.MetricPoint{{ObservedAt: start, Value: value}, {ObservedAt: start.Add(5 * time.Minute), Value: value}}}}}, nil
+}
+
 type productAlertReader struct{}
 
 func (productAlertReader) Active(context.Context) ([]monitoring.AlertView, error) {
@@ -154,6 +166,11 @@ func TestProductReadAPIRequiresAuthUnlessLocalReadOnlyIsExplicit(t *testing.T) {
 	local.Routes().ServeHTTP(controls, httptest.NewRequest(http.MethodGet, "/api/monitoring/v2/controls", nil))
 	if controls.Code != http.StatusOK || !strings.Contains(controls.Body.String(), `"permission":"agent.operations.retry"`) || !strings.Contains(controls.Body.String(), `"availability":"available"`) || !strings.Contains(controls.Body.String(), `"execution_enabled":false`) {
 		t.Fatalf("controls status=%d body=%s", controls.Code, controls.Body.String())
+	}
+	report := httptest.NewRecorder()
+	local.Routes().ServeHTTP(report, httptest.NewRequest(http.MethodGet, "/api/monitoring/v2/capacity-report", nil))
+	if report.Code != http.StatusOK || !strings.Contains(report.Body.String(), `"key":"http_process"`) || !strings.Contains(report.Body.String(), `"current":4`) || !strings.Contains(report.Body.String(), `"points"`) {
+		t.Fatalf("capacity report status=%d body=%s", report.Code, report.Body.String())
 	}
 }
 
@@ -285,6 +302,7 @@ func TestProductRoutesDeclareExactPermissions(t *testing.T) {
 		{path: "/api/monitoring/v2/modules", permission: monitoring.PermissionOverviewRead},
 		{path: "/api/monitoring/v2/controls", permission: monitoring.PermissionOverviewRead},
 		{path: "/api/monitoring/v2/capacities", permission: monitoring.PermissionCapacityRead},
+		{path: "/api/monitoring/v2/capacity-report", permission: monitoring.PermissionCapacityRead},
 		{path: "/api/monitoring/v2/queues", permission: monitoring.PermissionCapacityRead},
 		{path: "/api/monitoring/v2/diagnoses", permission: monitoring.PermissionOverviewRead},
 		{path: "/api/monitoring/v2/alerts", permission: monitoring.PermissionAlertRead},

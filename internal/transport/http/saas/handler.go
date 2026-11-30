@@ -87,6 +87,7 @@ func (s *Handler) register() {
 		s.mux.Handle("GET /api/monitoring/v2/modules", s.productRead(monitoringapplication.PermissionOverviewRead, stdhttp.HandlerFunc(s.modules)))
 		s.mux.Handle("GET /api/monitoring/v2/controls", s.productRead(monitoringapplication.PermissionOverviewRead, stdhttp.HandlerFunc(s.controls)))
 		s.mux.Handle("GET /api/monitoring/v2/capacities", s.productRead(monitoringapplication.PermissionCapacityRead, stdhttp.HandlerFunc(s.capacity)))
+		s.mux.Handle("GET /api/monitoring/v2/capacity-report", s.productRead(monitoringapplication.PermissionCapacityRead, stdhttp.HandlerFunc(s.capacityReport)))
 		s.mux.Handle("GET /api/monitoring/v2/queues", s.productRead(monitoringapplication.PermissionCapacityRead, stdhttp.HandlerFunc(s.queues)))
 		s.mux.Handle("GET /api/monitoring/v2/diagnoses", s.productRead(monitoringapplication.PermissionOverviewRead, stdhttp.HandlerFunc(s.diagnoses)))
 		s.mux.Handle("GET /api/monitoring/v2/alerts", s.productRead(monitoringapplication.PermissionAlertRead, stdhttp.HandlerFunc(s.alerts)))
@@ -215,6 +216,10 @@ func writeProductError(w stdhttp.ResponseWriter, r *stdhttp.Request, status int,
 
 func (s *Handler) capacity(w stdhttp.ResponseWriter, r *stdhttp.Request) {
 	writeJSON(w, stdhttp.StatusOK, s.queries.Capacity(r.Context()))
+}
+
+func (s *Handler) capacityReport(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+	writeJSON(w, stdhttp.StatusOK, s.queries.CapacityReport(r.Context()))
 }
 
 func (s *Handler) queues(w stdhttp.ResponseWriter, r *stdhttp.Request) {

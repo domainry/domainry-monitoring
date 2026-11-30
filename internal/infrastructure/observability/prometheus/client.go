@@ -41,21 +41,21 @@ var queryCatalog = map[monitoring.MetricQueryKey]string{
 	monitoring.MetricDatabasePoolLimit:           `domainry_runtime_db_pool_connections{state="max_open"}`,
 	monitoring.MetricDatabasePoolHeadroom:        `domainry:runtime_db_pool_headroom`,
 	monitoring.MetricDatabasePoolUtilization:     `domainry:runtime_db_pool_utilization_ratio`,
-	monitoring.MetricOwnerCapacityAvailability:   `domainry_owner_signal_availability{kind="capacity"}`,
-	monitoring.MetricOwnerCapacityCurrent:        `domainry_owner_capacity_current`,
-	monitoring.MetricOwnerCapacityLimit:          `domainry_owner_capacity_limit`,
-	monitoring.MetricOwnerCapacityEffectiveLimit: `domainry_owner_capacity_effective_limit`,
-	monitoring.MetricOwnerCapacityHeadroom:       `domainry_owner_capacity_headroom`,
-	monitoring.MetricOwnerCapacityUtilization:    `domainry_owner_capacity_utilization_ratio`,
-	monitoring.MetricOwnerCapacityArrivalRate:    `domainry_owner_capacity_arrival_rate`,
-	monitoring.MetricOwnerCapacityCompletionRate: `domainry_owner_capacity_completion_rate`,
-	monitoring.MetricOwnerCapacityBacklog:        `domainry_owner_capacity_backlog`,
-	monitoring.MetricOwnerCapacityOldestAge:      `domainry_owner_capacity_oldest_age_seconds`,
-	monitoring.MetricOwnerCapacityWaitRate:       `rate(domainry_owner_capacity_wait_total[5m])`,
-	monitoring.MetricOwnerCapacityWaitTimeRate:   `rate(domainry_owner_capacity_wait_duration_seconds_total[5m])`,
-	monitoring.MetricOwnerCapacityGrowthRate:     `clamp_min(deriv(domainry_owner_capacity_current{key=~".*(storage|disk).*"}[6h]), 0)`,
-	monitoring.MetricOwnerCapacityDrainETA:       `domainry_owner_capacity_drain_eta_seconds`,
-	monitoring.MetricOwnerCapacityExhaustionETA:  `domainry_owner_capacity_exhaustion_eta_seconds`,
+	monitoring.MetricOwnerCapacityAvailability:   restoreSourceOwner(`domainry_owner_signal_availability{kind="capacity"}`),
+	monitoring.MetricOwnerCapacityCurrent:        restoreSourceOwner(`domainry_owner_capacity_current`),
+	monitoring.MetricOwnerCapacityLimit:          restoreSourceOwner(`domainry_owner_capacity_limit`),
+	monitoring.MetricOwnerCapacityEffectiveLimit: restoreSourceOwner(`domainry_owner_capacity_effective_limit`),
+	monitoring.MetricOwnerCapacityHeadroom:       restoreSourceOwner(`domainry_owner_capacity_headroom`),
+	monitoring.MetricOwnerCapacityUtilization:    restoreSourceOwner(`domainry_owner_capacity_utilization_ratio`),
+	monitoring.MetricOwnerCapacityArrivalRate:    restoreSourceOwner(`domainry_owner_capacity_arrival_rate`),
+	monitoring.MetricOwnerCapacityCompletionRate: restoreSourceOwner(`domainry_owner_capacity_completion_rate`),
+	monitoring.MetricOwnerCapacityBacklog:        restoreSourceOwner(`domainry_owner_capacity_backlog`),
+	monitoring.MetricOwnerCapacityOldestAge:      restoreSourceOwner(`domainry_owner_capacity_oldest_age_seconds`),
+	monitoring.MetricOwnerCapacityWaitRate:       restoreSourceOwner(`rate(domainry_owner_capacity_wait_total[5m])`),
+	monitoring.MetricOwnerCapacityWaitTimeRate:   restoreSourceOwner(`rate(domainry_owner_capacity_wait_duration_seconds_total[5m])`),
+	monitoring.MetricOwnerCapacityGrowthRate:     restoreSourceOwner(`clamp_min(deriv(domainry_owner_capacity_current{key=~".*(storage|disk|artifact).*"}[6h]), 0)`),
+	monitoring.MetricOwnerCapacityDrainETA:       restoreSourceOwner(`domainry_owner_capacity_drain_eta_seconds`),
+	monitoring.MetricOwnerCapacityExhaustionETA:  restoreSourceOwner(`domainry_owner_capacity_exhaustion_eta_seconds`),
 	// Target discovery labels the process owner (for example runtime). When a
 	// module exports its own source-owned owner label Prometheus preserves that
 	// value as exported_owner. Restore it before aggregating capabilities so a
@@ -65,13 +65,17 @@ var queryCatalog = map[monitoring.MetricQueryKey]string{
       / clamp_min(sum by (service_name) (rate(domainry_runtime_http_requests_total[5m])), 0.001)`,
 	monitoring.MetricRequestLatencyP95: `histogram_quantile(0.95,
       sum by (service_name, le) (rate(domainry_runtime_http_request_duration_seconds_bucket[5m])))`,
-	monitoring.MetricQueueAvailability:   `domainry_owner_signal_availability{kind="queue"}`,
-	monitoring.MetricQueueState:          `domainry_owner_queue_state`,
-	monitoring.MetricQueueDepth:          `domainry_owner_queue_depth`,
-	monitoring.MetricQueueOldestAge:      `domainry_owner_queue_oldest_age_seconds`,
-	monitoring.MetricQueueArrivalRate:    `domainry_owner_queue_arrival_rate`,
-	monitoring.MetricQueueCompletionRate: `domainry_owner_queue_completion_rate`,
-	monitoring.MetricQueueDrainETA:       `domainry_owner_queue_drain_eta_seconds`,
+	monitoring.MetricQueueAvailability:   restoreSourceOwner(`domainry_owner_signal_availability{kind="queue"}`),
+	monitoring.MetricQueueState:          restoreSourceOwner(`domainry_owner_queue_state`),
+	monitoring.MetricQueueDepth:          restoreSourceOwner(`domainry_owner_queue_depth`),
+	monitoring.MetricQueueOldestAge:      restoreSourceOwner(`domainry_owner_queue_oldest_age_seconds`),
+	monitoring.MetricQueueArrivalRate:    restoreSourceOwner(`domainry_owner_queue_arrival_rate`),
+	monitoring.MetricQueueCompletionRate: restoreSourceOwner(`domainry_owner_queue_completion_rate`),
+	monitoring.MetricQueueDrainETA:       restoreSourceOwner(`domainry_owner_queue_drain_eta_seconds`),
+}
+
+func restoreSourceOwner(query string) string {
+	return `label_replace(` + query + `, "owner", "$1", "exported_owner", "(.+)")`
 }
 
 type Config struct {

@@ -4,13 +4,13 @@ import {
   CircleGauge, DatabaseZap, ExternalLink, Gauge, GitBranch, HardDrive, LayoutDashboard,
   Menu, Network, RefreshCw, Search, ServerCog, ShieldAlert, TimerReset, Wrench, X,
 } from "lucide-react"
-import { acknowledgeIncident, addIncidentNote, cancelMaintenanceWindow, createMaintenanceWindow, executeControl, MonitorAPIError, readAlerts, readCapacity, readControls, readOverview, readPipeline, readQueues, readServices, readTraceLink, searchTraces } from "./api"
+import { acknowledgeIncident, addIncidentNote, cancelMaintenanceWindow, createMaintenanceWindow, executeControl, MonitorAPIError, readAlerts, readCapacity, readCapacityReport, readControls, readOverview, readPipeline, readQueues, readServices, readTraceLink, searchTraces } from "./api"
 import {
   availabilityLabel, formatBytes, formatDateTime, formatDuration, formatNumber, formatSeconds,
   severityLabel, toneForStatus, traceStatusLabel,
 } from "./format"
 import type {
-  AlertCenter, AlertView, CapacityEvidence, ControlEvidence, ControlInventory, Diagnosis, IncidentIdentity, OwnerInventory, Overview, PipelineSignal, PipelineSnapshot, QueueEvidence, QueueSnapshot,
+  AlertCenter, AlertView, CapacityDailyItem, CapacityDailyReport, CapacityEvidence, ControlEvidence, ControlInventory, Diagnosis, IncidentIdentity, OwnerInventory, Overview, PipelineSignal, PipelineSnapshot, QueueEvidence, QueueSnapshot,
   RecoveryControlInput, RecoveryControlReceipt, TraceFilters, TraceSearchResult, TraceSummary,
 } from "./types"
 import { useResource, type ResourceState } from "./use-resource"
@@ -207,15 +207,61 @@ function CompactCapacity({ diagnosis }: { diagnosis: Diagnosis }) {
   </article>
 }
 
-function CapacityPage({ state, reload }: { state: ResourceState<{ generated_at: string; diagnoses: Diagnosis[] }>; reload: () => void }) {
+function CapacityPage({ state, reload, reportState, reloadReport }: { state: ResourceState<{ generated_at: string; diagnoses: Diagnosis[] }>; reload: () => void; reportState: ResourceState<CapacityDailyReport>; reloadReport: () => void }) {
   const owner = currentQuery("owner")
   const key = currentQuery("key")
   return <StateSurface state={state} title="容量证据" onRetry={reload}>{(value) => {
     const diagnoses = value.diagnoses.filter((item) => (!owner || item.evidence.owner === owner) && (!key || item.evidence.key === key || item.evidence.key.startsWith(`${key}:`)))
     return <div className="capacity-page">
       <section className="capacity-intro surface"><div><span className="section-kicker">BOUNDARY CONTRACT</span><h2>所有容量必须回答“上限是多少、当前到了多少”</h2><p>未知、过期和未配置是三种不同状态；它们都不会被当作 0，也不会显示绿色。</p></div><div className="filter-stack"><ActiveFilter owner={owner} onClear={() => navigate("capacity")} /><div className="freshness-stamp"><TimerReset /><span><small>最近生成</small><strong>{formatDateTime(value.generated_at)}</strong></span></div></div></section>
+      <CapacityDailySection state={reportState} reload={reloadReport} owner={owner} />
       {diagnoses.length === 0 ? <EmptyState title={owner ? `Owner ${owner} 暂无容量边界` : "还没有容量边界"} description={owner ? "Owner 页面互链已生效，但当前查询没有可用容量证据。" : "Runtime 和各 Module 注册 typed Provider 后会按 Owner 收敛到这里。"} action={owner ? <button className="secondary-button" onClick={() => navigate("services", { owner })}>返回 Owner 详情</button> : undefined} /> : <div className="capacity-cards">{diagnoses.map((item) => <CapacityCard key={`${item.evidence.owner}:${item.evidence.key}`} diagnosis={item} />)}</div>}
     </div>
+  }}</StateSurface>
+}
+
+const capacityTrendLabel: Record<CapacityDailyItem["trend"], string> = { rising: "上升", stable: "稳定", falling: "下降", unknown: "未知" }
+
+function capacityTrendTone(item: CapacityDailyItem) {
+  if (item.availability !== "available" || item.trend === "unknown") return "unknown"
+  if (item.exhaustion_eta_seconds !== undefined && item.exhaustion_eta_seconds <= 7 * 24 * 60 * 60) return "critical"
+  if (item.trend === "rising") return "warning"
+  return "normal"
+}
+
+function formatCapacityValue(value: number | undefined, unit?: string) {
+  if (value === undefined) return "未知"
+  if (unit === "bytes") return formatBytes(value)
+  return `${formatNumber(value)}${unit ? ` ${unit}` : ""}`
+}
+
+function CapacitySparkline({ item }: { item: CapacityDailyItem }) {
+  const values = item.points.filter((point) => point.current !== undefined)
+  if (values.length < 2) return <span className="sparkline-empty">样本不足</span>
+  const numeric = values.map((point) => point.current as number)
+  const minimum = Math.min(...numeric)
+  const maximum = Math.max(...numeric)
+  const range = maximum - minimum || 1
+  const width = 150
+  const height = 38
+  const path = numeric.map((value, index) => {
+    const x = (index / Math.max(numeric.length - 1, 1)) * width
+    const y = height - ((value - minimum) / range) * (height - 6) - 3
+    return `${index === 0 ? "M" : "L"}${x.toFixed(2)},${y.toFixed(2)}`
+  }).join(" ")
+  return <svg className="capacity-sparkline" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`${item.owner} ${item.key} 24 小时趋势`} preserveAspectRatio="none"><path d={path} /></svg>
+}
+
+function CapacityDailySection({ state, reload, owner }: { state: ResourceState<CapacityDailyReport>; reload: () => void; owner: string }) {
+  return <StateSurface state={state} title="24 小时容量日报" onRetry={reload}>{(report) => {
+    const items = report.items.filter((item) => !owner || item.owner === owner)
+    const risingCount = items.filter((item) => item.availability === "available" && item.trend === "rising").length
+    const exhaustionCount = items.filter((item) => item.exhaustion_eta_seconds !== undefined).length
+    const unknownCount = items.filter((item) => item.availability !== "available" || item.trend === "unknown").length
+    return <section className="surface capacity-report"><SectionHeader kicker="24H CAPACITY REPORT" title={`${items.length} 项趋势证据`} action={<span className={`readonly-badge ${report.availability === "available" ? "is-enabled" : ""}`}>{availabilityLabel[report.availability]}</span>} />
+      <div className="capacity-report-summary"><div><small>持续上升</small><strong>{report.availability === "available" ? risingCount : "未知"}</strong></div><div><small>可证明耗尽预测</small><strong>{report.availability === "available" ? exhaustionCount : "未知"}</strong></div><div><small>趋势未知</small><strong>{report.availability === "available" ? unknownCount : "未知"}</strong></div><div><small>窗口 / 粒度</small><strong>24h / {formatSeconds(report.step_seconds)}</strong></div><div><small>生成时间</small><strong>{formatDateTime(report.generated_at)}</strong></div></div>
+      {items.length === 0 ? <EmptyState compact title="没有可用趋势样本" description="Prometheus 缺测时日报保持 unknown，不会用 0 补点或伪造增长率。" /> : <div className="capacity-trend-table"><div className="capacity-trend-head"><span>Owner / 容量</span><span>24h 趋势</span><span>当前 / 上限</span><span>变化 / 小时增长</span><span>预计耗尽</span><span>样本覆盖</span></div>{items.map((item) => <article className="capacity-trend-row" key={`${item.owner}:${item.service || item.module}:${item.key}`} data-tone={capacityTrendTone(item)}><div className="capacity-trend-owner"><span className="owner-avatar">{item.owner.slice(0, 2).toUpperCase()}</span><span><strong>{item.key}</strong><small>{item.owner} · {item.service || item.module || "unknown service"}</small></span></div><div className="capacity-trend-chart"><CapacitySparkline item={item} /><StatusPill tone={capacityTrendTone(item)}>{item.availability === "available" ? capacityTrendLabel[item.trend] : availabilityLabel[item.availability]}</StatusPill></div><span className="capacity-trend-value"><strong>{formatCapacityValue(item.current, item.unit)}</strong><small>/ {formatCapacityValue(item.limit, item.unit)}</small></span><span className="capacity-trend-value"><strong>{item.change === undefined ? "未知" : formatCapacityValue(item.change, item.unit)}</strong><small>{item.growth_per_hour === undefined ? "未知" : `${formatCapacityValue(item.growth_per_hour, item.unit)} /h`}</small></span><span className="capacity-trend-value"><strong>{formatSeconds(item.exhaustion_eta_seconds)}</strong><small>{item.exhaustion_at ? formatDateTime(item.exhaustion_at) : "无可证明预测"}</small></span><span className="capacity-trend-value"><strong>{item.sample_count} / {item.expected_sample_count}</strong><small>{(item.coverage_ratio * 100).toFixed(1)}%</small></span></article>)}</div>}
+    </section>
   }}</StateSurface>
 }
 
@@ -619,6 +665,7 @@ export default function App() {
   }, [])
   const overviewLoader = useCallback((signal: AbortSignal) => readOverview(signal), [])
   const capacityLoader = useCallback((signal: AbortSignal) => readCapacity(signal), [])
+  const capacityReportLoader = useCallback((signal: AbortSignal) => readCapacityReport(signal), [])
   const alertsLoader = useCallback((signal: AbortSignal) => readAlerts(signal), [])
   const servicesLoader = useCallback((signal: AbortSignal) => readServices(signal), [])
   const controlsLoader = useCallback((signal: AbortSignal) => readControls(signal), [])
@@ -626,6 +673,7 @@ export default function App() {
   const pipelineLoader = useCallback((signal: AbortSignal) => readPipeline(signal), [])
   const overview = useResource(overviewLoader, [])
   const capacity = useResource(capacityLoader, [])
+  const capacityReport = useResource(capacityReportLoader, [])
   const alerts = useResource(alertsLoader, [])
   const services = useResource(servicesLoader, [])
   const controls = useResource(controlsLoader, [])
@@ -641,9 +689,11 @@ export default function App() {
     return overview
   }, [alerts, capacity, controls, overview, pipeline, queues, route, services])
   const controlEnabled = route === "controls" && controls.state.value?.execution_enabled === true
-  return <AppShell route={route} refreshing={active.state.kind === "loading"} onRefresh={active.reload} controlEnabled={controlEnabled}>
+  const refreshing = active.state.kind === "loading" || (route === "capacity" && capacityReport.state.kind === "loading")
+  const reloadActive = route === "capacity" ? () => { capacity.reload(); capacityReport.reload() } : active.reload
+  return <AppShell route={route} refreshing={refreshing} onRefresh={reloadActive} controlEnabled={controlEnabled}>
     {route === "overview" ? <OverviewPage {...overview} /> : null}
-    {route === "capacity" ? <CapacityPage {...capacity} /> : null}
+    {route === "capacity" ? <CapacityPage {...capacity} reportState={capacityReport.state} reloadReport={capacityReport.reload} /> : null}
     {route === "queues" ? <QueuesPage {...queues} /> : null}
     {route === "services" ? <ServicesPage {...services} /> : null}
     {route === "controls" ? <ControlsPage {...controls} alertsState={alerts.state} /> : null}

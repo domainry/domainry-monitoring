@@ -15,6 +15,7 @@ var controlStableKey = regexp.MustCompile(`^[a-z][a-z0-9_-]*(?:\.[a-z][a-z0-9_-]
 
 type MetricReader interface {
 	Instant(context.Context, MetricQueryKey, time.Time) (InstantMetricResult, error)
+	Range(context.Context, MetricQueryKey, time.Time, time.Time, time.Duration) (RangeMetricResult, error)
 }
 
 type AlertReader interface {

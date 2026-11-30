@@ -167,7 +167,7 @@ func databasePoolCapacity(kind string) bool {
 }
 
 func storageCapacity(kind string) bool {
-	return strings.Contains(kind, "storage") || strings.Contains(kind, "disk")
+	return strings.Contains(kind, "storage") || strings.Contains(kind, "disk") || strings.Contains(kind, "artifact")
 }
 
 func validNumber(value *float64) bool {

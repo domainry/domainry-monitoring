@@ -174,6 +174,12 @@ func (reader metricReader) Instant(ctx context.Context, key monitoringapplicatio
 	return reader.next.Instant(ctx, key, at)
 }
 
+func (reader metricReader) Range(ctx context.Context, key monitoringapplication.MetricQueryKey, start, end time.Time, step time.Duration) (result monitoringapplication.RangeMetricResult, err error) {
+	started := time.Now()
+	defer func() { reader.collector.observeBackend("prometheus", "range", started, err) }()
+	return reader.next.Range(ctx, key, start, end, step)
+}
+
 type alertReader struct {
 	next      monitoringapplication.AlertReader
 	collector *Collector
@@ -229,7 +235,7 @@ func boundedRoute(pattern string) string {
 	}
 	switch pattern {
 	case "/live", "/ready", "/api/monitoring/v2/overview", "/api/monitoring/v2/services", "/api/monitoring/v2/modules",
-		"/api/monitoring/v2/capacities", "/api/monitoring/v2/queues", "/api/monitoring/v2/diagnoses", "/api/monitoring/v2/alerts",
+		"/api/monitoring/v2/capacities", "/api/monitoring/v2/capacity-report", "/api/monitoring/v2/queues", "/api/monitoring/v2/diagnoses", "/api/monitoring/v2/alerts",
 		"/api/monitoring/v2/traces", "/api/monitoring/v2/traces/{traceID}/link", "/api/monitoring/v2/logs", "/api/monitoring/v2/pipeline":
 		return pattern
 	default:
@@ -248,7 +254,7 @@ func boundedBackend(value string) string {
 
 func boundedOperation(value string) string {
 	switch strings.TrimSpace(value) {
-	case "instant", "active", "search", "trace_logs":
+	case "instant", "range", "active", "search", "trace_logs":
 		return strings.TrimSpace(value)
 	default:
 		return "other"
