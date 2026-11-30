@@ -30,11 +30,11 @@
     }
   },
   {
-    "targets": ["domainry-knowledge:8092"],
+    "targets": ["host.docker.internal:8093"],
     "labels": {
       "deployment_environment": "local",
       "owner": "knowledge",
-      "service_name": "domainry-knowledge",
+      "service_name": "domainry-knowledge-saas",
       "topology": "standalone",
       "target_required": "optional"
     }

@@ -94,6 +94,9 @@ func TestPrometheusScrapesMonitorThroughItsInternalOpsListener(t *testing.T) {
 			t.Fatalf("standalone target[%d]=%#v", index, standaloneGroups[index])
 		}
 	}
+	if standaloneGroups[3].Targets[0] != "host.docker.internal:8093" || standaloneGroups[3].Labels["service_name"] != "domainry-knowledge-saas" {
+		t.Fatalf("Knowledge headless target must use its one fixed host listener: %#v", standaloneGroups[3])
+	}
 	prometheus, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/prometheus/prometheus.yml"))
 	if err != nil {
 		t.Fatal(err)
