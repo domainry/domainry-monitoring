@@ -1,0 +1,32 @@
+global:
+  resolve_timeout: 5m
+
+route:
+  receiver: oncall-primary
+  group_by: [alertname, service_name, owner]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    # A primary delivery failure is detected from Alertmanager's own metric by
+    # DomainryAlertDeliveryFailed. It must bypass the failed primary endpoint.
+    - receiver: oncall-fallback
+      matchers:
+        - alertname="DomainryAlertDeliveryFailed"
+      group_wait: 0s
+      group_interval: 1m
+      repeat_interval: 15m
+
+receivers:
+  - name: oncall-primary
+    webhook_configs:
+      - url_file: /run/secrets/domainry_oncall_primary_url
+        send_resolved: true
+        max_alerts: 20
+        timeout: 10s
+  - name: oncall-fallback
+    webhook_configs:
+      - url_file: /run/secrets/domainry_oncall_fallback_url
+        send_resolved: true
+        max_alerts: 20
+        timeout: 10s

@@ -1,0 +1,28 @@
+services:
+  alertmanager-oncall-preflight:
+    image: domainry-monitoring:local
+    restart: "no"
+    network_mode: none
+    entrypoint: [/app/domainry-oncall-preflight]
+    command:
+      - --primary=/run/secrets/domainry_oncall_primary_url
+      - --fallback=/run/secrets/domainry_oncall_fallback_url
+    secrets:
+      - domainry_oncall_primary_url
+      - domainry_oncall_fallback_url
+
+  alertmanager:
+    volumes:
+      - ./alertmanager/alertmanager.oncall.yml:/etc/alertmanager/alertmanager.yml:ro
+    secrets:
+      - domainry_oncall_primary_url
+      - domainry_oncall_fallback_url
+    depends_on:
+      alertmanager-oncall-preflight:
+        condition: service_completed_successfully
+
+secrets:
+  domainry_oncall_primary_url:
+    file: ${ALERTMANAGER_PRIMARY_WEBHOOK_URL_FILE:?set ALERTMANAGER_PRIMARY_WEBHOOK_URL_FILE}
+  domainry_oncall_fallback_url:
+    file: ${ALERTMANAGER_FALLBACK_WEBHOOK_URL_FILE:?set ALERTMANAGER_FALLBACK_WEBHOOK_URL_FILE}

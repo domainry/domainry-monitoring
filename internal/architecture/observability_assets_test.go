@@ -9,6 +9,61 @@ import (
 	"testing"
 )
 
+func TestOnCallRoutingUsesDistinctSecretBackedPrimaryAndFallback(t *testing.T) {
+	_, source, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("resolve architecture test source")
+	}
+	root := filepath.Clean(filepath.Join(filepath.Dir(source), "../.."))
+	config, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/alertmanager/alertmanager.oncall.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(config)
+	for _, required := range []string{
+		"receiver: oncall-primary",
+		"receiver: oncall-fallback",
+		`alertname="DomainryAlertDeliveryFailed"`,
+		"url_file: /run/secrets/domainry_oncall_primary_url",
+		"url_file: /run/secrets/domainry_oncall_fallback_url",
+	} {
+		if !strings.Contains(text, required) {
+			t.Fatalf("on-call Alertmanager config is missing %q", required)
+		}
+	}
+	if strings.Count(text, "send_resolved: true") != 2 {
+		t.Fatal("both primary and fallback receivers must deliver resolved notifications")
+	}
+	if strings.Contains(text, "url: http") || strings.Contains(text, "url: https") {
+		t.Fatal("on-call webhook URLs must come from mounted secret files")
+	}
+
+	overlay, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/docker-compose.oncall.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	overlayText := string(overlay)
+	for _, required := range []string{
+		"ALERTMANAGER_PRIMARY_WEBHOOK_URL_FILE:?",
+		"ALERTMANAGER_FALLBACK_WEBHOOK_URL_FILE:?",
+		"/app/domainry-oncall-preflight",
+		"network_mode: none",
+		"condition: service_completed_successfully",
+	} {
+		if !strings.Contains(overlayText, required) {
+			t.Fatalf("on-call Compose overlay is missing %q", required)
+		}
+	}
+
+	rules, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/prometheus/rules.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(rules), "alert: DomainryAlertDeliveryFailed") || !strings.Contains(string(rules), "alertmanager_notifications_failed_total") {
+		t.Fatal("primary delivery failure does not produce the alert routed to the independent fallback")
+	}
+}
+
 func TestMonitorOwnsRuntimeDashboardRulesAndRunbooks(t *testing.T) {
 	_, source, _, ok := runtime.Caller(0)
 	if !ok {

@@ -30,11 +30,13 @@ RUN --mount=type=ssh --mount=type=secret,id=github_token,required=false \
       git config --global --unset-all url."https://x-access-token:${token}@github.com/domainry/".insteadOf; \
     fi
 COPY . .
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/domainry-monitoring ./cmd/monitoring-server
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/domainry-monitoring ./cmd/monitoring-server \
+    && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/domainry-oncall-preflight ./cmd/oncall-preflight
 
 FROM alpine:3.22@sha256:5291449c3df73caf6ed85e649dec1b9e818b39a5d8c871e97afc13e9cd5e8fa8
 RUN addgroup -S app && adduser -u 10001 -S app -G app
 COPY --from=build /out/domainry-monitoring /app/domainry-monitoring
+COPY --from=build /out/domainry-oncall-preflight /app/domainry-oncall-preflight
 COPY --from=web /src/frontend/dist /app/web
 USER app
 EXPOSE 8090

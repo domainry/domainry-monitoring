@@ -61,6 +61,9 @@ mkdir -p /tmp/domainry-monitoring-local-bin
 GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath \
   -o /tmp/domainry-monitoring-local-bin/domainry-monitoring \
   ./cmd/monitoring-server
+GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath \
+  -o /tmp/domainry-monitoring-local-bin/domainry-oncall-preflight \
+  ./cmd/oncall-preflight
 npm --prefix frontend run build
 docker build \
   --build-context localbin=/tmp/domainry-monitoring-local-bin \
@@ -69,6 +72,41 @@ docker build \
   -t domainry-monitoring:local .
 docker compose -f deploy/private-local/observability/docker-compose.yml up -d --no-build
 ```
+
+## External on-call delivery
+
+The default `alertmanager.yml` is intentionally `local-only`; it must never be
+presented as a staffed notification route. Production or an end-to-end on-call
+acceptance uses `docker-compose.oncall.yml` and two files that each contain one
+complete HTTPS webhook URL:
+
+```sh
+export ALERTMANAGER_PRIMARY_WEBHOOK_URL_FILE=/absolute/secret/path/primary-url
+export ALERTMANAGER_FALLBACK_WEBHOOK_URL_FILE=/absolute/secret/path/fallback-url
+docker compose \
+  -f deploy/private-local/observability/docker-compose.yml \
+  -f deploy/private-local/observability/docker-compose.oncall.yml \
+  up -d alertmanager
+```
+
+The receiver endpoints must accept the standard Alertmanager webhook payload
+and return a 2xx response. Put the two endpoints in independent providers,
+accounts, or failure domains; using two paths on the same unavailable service
+does not provide fallback. The URL files are mounted read-only and are never
+copied into the image or printed. A one-shot preflight rejects missing,
+non-HTTPS, embedded-credential, or identical URLs before the existing
+Alertmanager instance is recreated.
+
+Normal alerts route only to `oncall-primary`. If primary delivery fails,
+Alertmanager's own `alertmanager_notifications_failed_total` makes
+`DomainryAlertDeliveryFailed` fire; that alert bypasses the primary and goes
+only to `oncall-fallback`. Both receivers explicitly set `send_resolved: true`.
+The preflight proves configuration safety, not human receipt. Completion still
+requires observing one firing and its resolved message in the staffed primary
+channel, then forcing a primary 5xx/unreachable response and observing the
+delivery-failure firing/resolved lifecycle in the independent staffed fallback
+channel. Keep the receiver-side message/event identifiers as acceptance
+evidence; a local webhook sink is not sufficient.
 
 Product entry points:
 
