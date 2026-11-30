@@ -121,6 +121,8 @@ services:
     logging: *bounded-logging
     image: otel/opentelemetry-collector-contrib:0.165.0
     restart: unless-stopped
+    environment:
+      OTEL_EXPORTER_QUEUE_SIZE: ${OTEL_EXPORTER_QUEUE_SIZE:-4096}
     command:
       - --config=/etc/otelcol-contrib/collector.yml
       - --feature-gates=+processor.tailsamplingprocessor.metricstatcountbytessampled

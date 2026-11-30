@@ -64,6 +64,50 @@ func TestOnCallRoutingUsesDistinctSecretBackedPrimaryAndFallback(t *testing.T) {
 	}
 }
 
+func TestCollectorSelfMonitoringUsesThePinnedWireMetricContract(t *testing.T) {
+	_, source, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("resolve architecture test source")
+	}
+	root := filepath.Clean(filepath.Join(filepath.Dir(source), "../.."))
+	collector, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/otel-collector/collector.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	collectorText := string(collector)
+	for _, required := range []string{"without_type_suffix: true", "OTEL_EXPORTER_QUEUE_SIZE:-4096"} {
+		if !strings.Contains(collectorText, required) {
+			t.Fatalf("Collector metric/fault contract is missing %q", required)
+		}
+	}
+	rules, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/prometheus/rules.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ruleText := string(rules)
+	for _, required := range []string{
+		"DomainryCollectorExportQueueSaturated", "otelcol_exporter_queue_size", "otelcol_exporter_queue_capacity",
+		"otelcol_exporter_enqueue_failed_spans", "otelcol_exporter_send_failed_spans",
+		"otelcol_receiver_refused_spans", "otelcol_receiver_failed_spans",
+	} {
+		if !strings.Contains(ruleText, required) {
+			t.Fatalf("Collector self-monitoring rules are missing real wire metric %q", required)
+		}
+	}
+	for _, forbidden := range []string{"otelcol_exporter_send_failed_spans_total", "otelcol_processor_refused_spans_total"} {
+		if strings.Contains(ruleText, forbidden) {
+			t.Fatalf("Collector self-monitoring rules use nonexistent metric %q", forbidden)
+		}
+	}
+	compose, err := os.ReadFile(filepath.Join(root, "deploy/private-local/observability/docker-compose.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(compose), "OTEL_EXPORTER_QUEUE_SIZE: ${OTEL_EXPORTER_QUEUE_SIZE:-4096}") {
+		t.Fatal("Collector queue fault override is not bounded to the default 4096 capacity")
+	}
+}
+
 func TestMonitorOwnsRuntimeDashboardRulesAndRunbooks(t *testing.T) {
 	_, source, _, ok := runtime.Caller(0)
 	if !ok {

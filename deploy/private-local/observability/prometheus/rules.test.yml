@@ -68,6 +68,73 @@ tests:
               runbook_url: docs/runbooks/monitoring-pipeline.md#backend-query
               dashboard_url: /monitor/pipeline
 
+  - interval: 15s
+    input_series:
+      - series: 'otelcol_exporter_queue_size{data_type="traces",exporter="otlp_grpc/tempo",instance="otel-collector:8888",job="otel-collector",service_name="otel-collector"}'
+        values: '1x12'
+      - series: 'otelcol_exporter_queue_capacity{data_type="traces",exporter="otlp_grpc/tempo",instance="otel-collector:8888",job="otel-collector",service_name="otel-collector"}'
+        values: '1x12'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: DomainryCollectorExportQueueSaturated
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryCollectorExportQueueSaturated
+              data_type: traces
+              exporter: otlp_grpc/tempo
+              instance: otel-collector:8888
+              job: otel-collector
+              owner: monitoring
+              service_name: otel-collector
+              severity: critical
+            exp_annotations:
+              summary: OTel Collector export queue is full
+              description: The Tempo exporter queue has no remaining capacity; new trace batches may be rejected while business traffic continues.
+              runbook_url: docs/runbooks/monitoring-pipeline.md#trace-drop
+              dashboard_url: /monitor/pipeline
+
+  - interval: 1m
+    input_series:
+      - series: 'otelcol_exporter_enqueue_failed_spans{data_type="traces",exporter="otlp_grpc/tempo",instance="otel-collector:8888",job="otel-collector",service_name="otel-collector"}'
+        values: '0+1x10'
+      - series: 'otelcol_receiver_refused_spans{receiver="otlp",transport="http",instance="otel-collector:8888",job="otel-collector",service_name="otel-collector"}'
+        values: '0+1x10'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: DomainryCollectorExportFailures
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryCollectorExportFailures
+              data_type: traces
+              exporter: otlp_grpc/tempo
+              instance: otel-collector:8888
+              job: otel-collector
+              owner: monitoring
+              service_name: otel-collector
+              severity: warning
+            exp_annotations:
+              summary: OTel Collector failed to export spans
+              description: Trace evidence is being lost or delayed before Tempo.
+              runbook_url: docs/runbooks/monitoring-pipeline.md#trace-export
+              dashboard_url: /monitor/pipeline
+      - eval_time: 3m
+        alertname: DomainryCollectorDroppedSpans
+        exp_alerts:
+          - exp_labels:
+              alertname: DomainryCollectorDroppedSpans
+              instance: otel-collector:8888
+              job: otel-collector
+              owner: monitoring
+              receiver: otlp
+              service_name: otel-collector
+              severity: critical
+              transport: http
+            exp_annotations:
+              summary: OTel Collector refused spans
+              description: Collector capacity or trace-size limits are dropping evidence.
+              runbook_url: docs/runbooks/monitoring-pipeline.md#trace-drop
+              dashboard_url: /monitor/pipeline
+
   - interval: 1m
     input_series:
       - series: 'prometheus_tsdb_storage_blocks_bytes{instance="prometheus:9090"}'

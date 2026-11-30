@@ -94,7 +94,11 @@ groups:
           runbook_url: docs/runbooks/monitoring-pipeline.md#backend-down
           dashboard_url: /monitor/pipeline
       - alert: DomainryCollectorExportFailures
-        expr: increase(otelcol_exporter_send_failed_spans_total[5m]) > 0
+        # Collector self-metrics deliberately remove the Prometheus counter
+        # type suffix, so the real wire names do not end in `_total`.
+        expr: |
+          increase(otelcol_exporter_send_failed_spans[5m]) > 0
+          or increase(otelcol_exporter_enqueue_failed_spans[5m]) > 0
         for: 1m
         labels: {severity: warning, owner: monitoring}
         annotations:
@@ -102,8 +106,19 @@ groups:
           description: Trace evidence is being lost or delayed before Tempo.
           runbook_url: docs/runbooks/monitoring-pipeline.md#trace-export
           dashboard_url: /monitor/pipeline
+      - alert: DomainryCollectorExportQueueSaturated
+        expr: otelcol_exporter_queue_size >= otelcol_exporter_queue_capacity and otelcol_exporter_queue_capacity > 0
+        for: 30s
+        labels: {severity: critical, owner: monitoring}
+        annotations:
+          summary: OTel Collector export queue is full
+          description: The Tempo exporter queue has no remaining capacity; new trace batches may be rejected while business traffic continues.
+          runbook_url: docs/runbooks/monitoring-pipeline.md#trace-drop
+          dashboard_url: /monitor/pipeline
       - alert: DomainryCollectorDroppedSpans
-        expr: increase(otelcol_processor_refused_spans_total[5m]) > 0
+        expr: |
+          increase(otelcol_receiver_refused_spans[5m]) > 0
+          or increase(otelcol_receiver_failed_spans[5m]) > 0
         for: 1m
         labels: {severity: critical, owner: monitoring}
         annotations:

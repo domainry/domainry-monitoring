@@ -81,7 +81,10 @@ exporters:
     tls: {insecure: true}
     sending_queue:
       enabled: true
-      queue_size: 4096
+      # Production/local default remains 4096. The environment override exists
+      # only so the same Collector instance can be fault-injected and restored
+      # without maintaining a second test service or config fork.
+      queue_size: ${env:OTEL_EXPORTER_QUEUE_SIZE:-4096}
     retry_on_failure:
       enabled: true
       initial_interval: 1s
