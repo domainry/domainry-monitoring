@@ -31,6 +31,7 @@ type ProductGuard func(permission string, next stdhttp.Handler) stdhttp.Handler
 type Options struct {
 	Queries                  *monitoringapplication.QueryService
 	Controls                 *monitoringapplication.ControlService
+	Operators                *monitoringapplication.OperatorService
 	WebRoot                  string
 	AllowUnauthenticatedRead bool
 	ProductGuard             ProductGuard
@@ -38,6 +39,7 @@ type Options struct {
 type Handler struct {
 	queries                  *monitoringapplication.QueryService
 	controlService           *monitoringapplication.ControlService
+	operatorService          *monitoringapplication.OperatorService
 	webRoot                  string
 	allowUnauthenticatedRead bool
 	productGuard             ProductGuard
@@ -46,7 +48,7 @@ type Handler struct {
 
 func New(options Options) (*Handler, error) {
 	handler := &Handler{
-		queries: options.Queries, controlService: options.Controls, webRoot: strings.TrimSpace(options.WebRoot),
+		queries: options.Queries, controlService: options.Controls, operatorService: options.Operators, webRoot: strings.TrimSpace(options.WebRoot),
 		allowUnauthenticatedRead: options.AllowUnauthenticatedRead, productGuard: options.ProductGuard, mux: stdhttp.NewServeMux(),
 	}
 	if handler.queries != nil && !handler.allowUnauthenticatedRead && handler.productGuard == nil {
@@ -54,6 +56,9 @@ func New(options Options) (*Handler, error) {
 	}
 	if handler.controlService != nil && (handler.allowUnauthenticatedRead || handler.productGuard == nil) {
 		return nil, errors.New("monitoring recovery controls require the authenticated product boundary")
+	}
+	if handler.operatorService != nil && (handler.allowUnauthenticatedRead || handler.productGuard == nil) {
+		return nil, errors.New("monitoring operator state requires the authenticated product boundary")
 	}
 	if handler.webRoot != "" {
 		info, err := os.Stat(handler.webRoot)
@@ -92,6 +97,12 @@ func (s *Handler) register() {
 	}
 	if s.controlService != nil {
 		s.mux.Handle("POST /api/monitoring/v2/controls/{owner}/{control}", s.productWrite(monitoringapplication.PermissionControlExecute, stdhttp.HandlerFunc(s.executeControl)))
+	}
+	if s.operatorService != nil {
+		s.mux.Handle("POST /api/monitoring/v2/incidents/acknowledgements", s.productWrite(monitoringapplication.PermissionAlertManage, stdhttp.HandlerFunc(s.acknowledgeIncident)))
+		s.mux.Handle("POST /api/monitoring/v2/incidents/notes", s.productWrite(monitoringapplication.PermissionAlertManage, stdhttp.HandlerFunc(s.addIncidentNote)))
+		s.mux.Handle("POST /api/monitoring/v2/maintenance-windows", s.productWrite(monitoringapplication.PermissionAlertManage, stdhttp.HandlerFunc(s.createMaintenance)))
+		s.mux.Handle("DELETE /api/monitoring/v2/maintenance-windows/{id}", s.productWrite(monitoringapplication.PermissionAlertManage, stdhttp.HandlerFunc(s.cancelMaintenance)))
 	}
 	if s.webRoot != "" {
 		s.mux.Handle("GET /", s.web())
@@ -220,7 +231,134 @@ func (s *Handler) alerts(w stdhttp.ResponseWriter, r *stdhttp.Request) {
 		httpresponse.WriteError(w, r, httpresponse.Failure{Status: stdhttp.StatusServiceUnavailable, Code: "monitoring.alerts_unavailable"})
 		return
 	}
-	writeJSON(w, stdhttp.StatusOK, map[string]any{"alerts": alerts})
+	if s.operatorService == nil {
+		writeJSON(w, stdhttp.StatusOK, map[string]any{"alerts": alerts, "management_enabled": false, "incidents": []monitoringapplication.IncidentRecord{}, "maintenance_windows": []monitoringapplication.MaintenanceWindow{}})
+		return
+	}
+	principal, ok := operatorPrincipal(r)
+	if !ok {
+		writeProductError(w, r, stdhttp.StatusUnauthorized, "monitoring.operator_identity_required")
+		return
+	}
+	snapshot, err := s.operatorService.Snapshot(r.Context(), principal, alerts)
+	if err != nil {
+		writeProductError(w, r, stdhttp.StatusServiceUnavailable, "monitoring.operator_state_unavailable")
+		return
+	}
+	writeJSON(w, stdhttp.StatusOK, map[string]any{"alerts": alerts, "management_enabled": true, "incidents": snapshot.Incidents, "maintenance_windows": snapshot.Maintenance})
+}
+
+type incidentAcknowledgementInput struct {
+	Identity monitoringapplication.IncidentIdentity `json:"identity"`
+	Note     string                                 `json:"note,omitempty"`
+}
+
+type incidentNoteInput struct {
+	Identity monitoringapplication.IncidentIdentity `json:"identity"`
+	Body     string                                 `json:"body,omitempty"`
+}
+
+type maintenanceInput struct {
+	Scope     monitoringapplication.MaintenanceScope `json:"scope"`
+	StartsAt  time.Time                              `json:"starts_at"`
+	EndsAt    time.Time                              `json:"ends_at"`
+	Reason    string                                 `json:"reason"`
+	Reference string                                 `json:"reference,omitempty"`
+}
+
+func (s *Handler) acknowledgeIncident(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+	var input incidentAcknowledgementInput
+	if !decodeProductMutation(w, r, &input) {
+		return
+	}
+	principal, ok := operatorPrincipal(r)
+	if !ok {
+		writeProductError(w, r, stdhttp.StatusUnauthorized, "monitoring.operator_identity_required")
+		return
+	}
+	record, err := s.operatorService.Acknowledge(r.Context(), monitoringapplication.IncidentAcknowledgeCommand{Identity: input.Identity, Note: input.Note, Principal: principal, IdempotencyKey: r.Header.Get("Idempotency-Key")})
+	writeOperatorResult(w, r, record, err)
+}
+
+func (s *Handler) addIncidentNote(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+	var input incidentNoteInput
+	if !decodeProductMutation(w, r, &input) {
+		return
+	}
+	principal, ok := operatorPrincipal(r)
+	if !ok {
+		writeProductError(w, r, stdhttp.StatusUnauthorized, "monitoring.operator_identity_required")
+		return
+	}
+	record, err := s.operatorService.AddNote(r.Context(), monitoringapplication.IncidentNoteCommand{Identity: input.Identity, Body: input.Body, Principal: principal, IdempotencyKey: r.Header.Get("Idempotency-Key")})
+	writeOperatorResult(w, r, record, err)
+}
+
+func (s *Handler) createMaintenance(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+	var input maintenanceInput
+	if !decodeProductMutation(w, r, &input) {
+		return
+	}
+	principal, ok := operatorPrincipal(r)
+	if !ok {
+		writeProductError(w, r, stdhttp.StatusUnauthorized, "monitoring.operator_identity_required")
+		return
+	}
+	window, err := s.operatorService.CreateMaintenance(r.Context(), monitoringapplication.MaintenanceCreateCommand{Scope: input.Scope, StartsAt: input.StartsAt, EndsAt: input.EndsAt, Reason: input.Reason, Reference: input.Reference, Principal: principal, IdempotencyKey: r.Header.Get("Idempotency-Key")})
+	writeOperatorResult(w, r, window, err)
+}
+
+func (s *Handler) cancelMaintenance(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+	principal, ok := operatorPrincipal(r)
+	if !ok {
+		writeProductError(w, r, stdhttp.StatusUnauthorized, "monitoring.operator_identity_required")
+		return
+	}
+	window, err := s.operatorService.CancelMaintenance(r.Context(), monitoringapplication.MaintenanceCancelCommand{ID: r.PathValue("id"), Principal: principal, IdempotencyKey: r.Header.Get("Idempotency-Key")})
+	writeOperatorResult(w, r, window, err)
+}
+
+func decodeProductMutation(w stdhttp.ResponseWriter, r *stdhttp.Request, target any) bool {
+	r.Body = stdhttp.MaxBytesReader(w, r.Body, productMutationMaxBytes)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(target); err != nil || decoder.Decode(&struct{}{}) != io.EOF {
+		writeProductError(w, r, stdhttp.StatusBadRequest, "monitoring.operator_request_invalid")
+		return false
+	}
+	return true
+}
+
+func operatorPrincipal(r *stdhttp.Request) (monitoringapplication.OperatorPrincipal, bool) {
+	identity, ok := identitysdk.RequestIdentityFromContext(r.Context())
+	if !ok || !identity.Principal.Known || strings.TrimSpace(identity.Principal.WorkspaceID) == "" || strings.TrimSpace(identity.Principal.UserID) == "" {
+		return monitoringapplication.OperatorPrincipal{}, false
+	}
+	return monitoringapplication.OperatorPrincipal{WorkspaceID: identity.Principal.WorkspaceID, SubjectID: identity.Principal.UserID}, true
+}
+
+func writeOperatorResult(w stdhttp.ResponseWriter, r *stdhttp.Request, result any, err error) {
+	if err != nil {
+		status, code := operatorFailure(err)
+		writeProductError(w, r, status, code)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	writeJSON(w, stdhttp.StatusOK, result)
+}
+
+func operatorFailure(err error) (int, string) {
+	switch monitoringapplication.OperatorStateErrorCodeOf(err) {
+	case monitoringapplication.OperatorStateInvalid:
+		return stdhttp.StatusBadRequest, "monitoring.operator_request_invalid"
+	case monitoringapplication.OperatorStateConflict, monitoringapplication.OperatorStateAlertNotActive:
+		return stdhttp.StatusConflict, "monitoring.operator_state_conflict"
+	case monitoringapplication.OperatorStateNotFound:
+		return stdhttp.StatusNotFound, "monitoring.operator_state_not_found"
+	default:
+		return stdhttp.StatusServiceUnavailable, "monitoring.operator_state_unavailable"
+	}
 }
 
 func (s *Handler) traces(w stdhttp.ResponseWriter, r *stdhttp.Request) {

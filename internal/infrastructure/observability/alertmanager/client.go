@@ -118,6 +118,161 @@ func (client *Client) Active(ctx context.Context) ([]monitoring.AlertView, error
 	return result, nil
 }
 
+const maintenanceCreatedBy = "domainry-monitor"
+
+func (client *Client) Ensure(ctx context.Context, window monitoring.MaintenanceWindow) (string, error) {
+	comment := "domainry-monitor maintenance/" + window.ID
+	existing, err := client.silences(ctx)
+	if err != nil {
+		return "", err
+	}
+	wanted := maintenanceMatchers(window.Scope)
+	for _, silence := range existing {
+		if silence.Comment == comment && silence.CreatedBy == maintenanceCreatedBy && sameMatchers(silence.Matchers, wanted) && silence.Status.State != "expired" {
+			return silence.ID, nil
+		}
+	}
+	payload := struct {
+		Matchers  []wireMatcher `json:"matchers"`
+		StartsAt  time.Time     `json:"startsAt"`
+		EndsAt    time.Time     `json:"endsAt"`
+		CreatedBy string        `json:"createdBy"`
+		Comment   string        `json:"comment"`
+	}{wanted, window.StartsAt.UTC(), window.EndsAt.UTC(), maintenanceCreatedBy, comment}
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return "", err
+	}
+	responsePayload, status, err := client.request(ctx, http.MethodPost, "/api/v2/silences", encoded)
+	if err != nil {
+		return "", err
+	}
+	if status != http.StatusOK {
+		return "", fmt.Errorf("create Alertmanager silence: unexpected status %d", status)
+	}
+	var result struct {
+		SilenceID string `json:"silenceID"`
+	}
+	if err = decodeOne(responsePayload, &result); err != nil || strings.TrimSpace(result.SilenceID) == "" || len(result.SilenceID) > 256 {
+		return "", errors.New("create Alertmanager silence: invalid response")
+	}
+	return result.SilenceID, nil
+}
+
+func (client *Client) Delete(ctx context.Context, silenceID string) error {
+	silenceID = strings.TrimSpace(silenceID)
+	if silenceID == "" || len(silenceID) > 256 || strings.ContainsAny(silenceID, "/?#\\\r\n") {
+		return errors.New("Alertmanager silence ID is invalid")
+	}
+	_, status, err := client.request(ctx, http.MethodDelete, "/api/v2/silence/"+url.PathEscape(silenceID), nil)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK && status != http.StatusNotFound {
+		return fmt.Errorf("delete Alertmanager silence: unexpected status %d", status)
+	}
+	return nil
+}
+
+type wireMatcher struct {
+	Name    string `json:"name"`
+	Value   string `json:"value"`
+	IsRegex bool   `json:"isRegex"`
+	IsEqual bool   `json:"isEqual"`
+}
+
+type wireSilence struct {
+	ID        string        `json:"id"`
+	Matchers  []wireMatcher `json:"matchers"`
+	CreatedBy string        `json:"createdBy"`
+	Comment   string        `json:"comment"`
+	Status    struct {
+		State string `json:"state"`
+	} `json:"status"`
+}
+
+func (client *Client) silences(ctx context.Context) ([]wireSilence, error) {
+	payload, status, err := client.request(ctx, http.MethodGet, "/api/v2/silences", nil)
+	if err != nil {
+		return nil, err
+	}
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("query Alertmanager silences: unexpected status %d", status)
+	}
+	var result []wireSilence
+	if err = decodeOne(payload, &result); err != nil {
+		return nil, fmt.Errorf("decode Alertmanager silences: %w", err)
+	}
+	return result, nil
+}
+
+func (client *Client) request(ctx context.Context, method, path string, body []byte) ([]byte, int, error) {
+	requestContext, cancel := context.WithTimeout(ctx, client.timeout)
+	defer cancel()
+	var reader io.Reader
+	if body != nil {
+		reader = bytes.NewReader(body)
+	}
+	request, err := http.NewRequestWithContext(requestContext, method, client.endpoint+path, reader)
+	if err != nil {
+		return nil, 0, err
+	}
+	request.Header.Set("Accept", "application/json")
+	if body != nil {
+		request.Header.Set("Content-Type", "application/json")
+	}
+	response, err := client.httpClient.Do(request)
+	if err != nil {
+		return nil, 0, fmt.Errorf("call Alertmanager: %w", err)
+	}
+	defer response.Body.Close()
+	payload, err := io.ReadAll(io.LimitReader(response.Body, client.maxResponseBytes+1))
+	if err != nil {
+		return nil, 0, fmt.Errorf("read Alertmanager response: %w", err)
+	}
+	if int64(len(payload)) > client.maxResponseBytes {
+		return nil, 0, fmt.Errorf("Alertmanager response exceeds %d bytes", client.maxResponseBytes)
+	}
+	return payload, response.StatusCode, nil
+}
+
+func maintenanceMatchers(scope monitoring.MaintenanceScope) []wireMatcher {
+	result := []wireMatcher{{Name: "owner", Value: scope.Owner, IsEqual: true}}
+	if scope.Service != "" {
+		result = append(result, wireMatcher{Name: "service_name", Value: scope.Service, IsEqual: true})
+	}
+	if scope.AlertName != "" {
+		result = append(result, wireMatcher{Name: "alertname", Value: scope.AlertName, IsEqual: true})
+	}
+	sort.Slice(result, func(left, right int) bool { return result[left].Name < result[right].Name })
+	return result
+}
+
+func sameMatchers(left, right []wireMatcher) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	left = append([]wireMatcher(nil), left...)
+	sort.Slice(left, func(a, b int) bool { return left[a].Name < left[b].Name })
+	for index := range left {
+		if left[index] != right[index] {
+			return false
+		}
+	}
+	return true
+}
+
+func decodeOne(payload []byte, target any) error {
+	decoder := json.NewDecoder(bytes.NewReader(payload))
+	if err := decoder.Decode(target); err != nil {
+		return err
+	}
+	if decoder.Decode(&struct{}{}) != io.EOF {
+		return errors.New("trailing JSON value")
+	}
+	return nil
+}
+
 type wireAlert struct {
 	Annotations map[string]string `json:"annotations"`
 	Labels      map[string]string `json:"labels"`

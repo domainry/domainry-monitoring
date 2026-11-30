@@ -49,6 +49,10 @@ Identity-protected product endpoints:
 - `GET /api/monitoring/v2/logs`
 - `GET /api/monitoring/v2/pipeline`
 - `POST /api/monitoring/v2/controls/{owner}/{control}`
+- `POST /api/monitoring/v2/incidents/acknowledgements`
+- `POST /api/monitoring/v2/incidents/notes`
+- `POST /api/monitoring/v2/maintenance-windows`
+- `DELETE /api/monitoring/v2/maintenance-windows/{id}`
 
 Production startup opens Domainry Identity from `IDENTITY_*` configuration, reconciles the eight `monitoring.*` permissions, publishes `monitoring_viewer` and `monitoring_operator` role templates, and applies authentication, password-change, and exact-permission guards per route. The internal target/service credential is not accepted as a product-user credential.
 
@@ -64,7 +68,18 @@ uses a signed 24-hour proof to verify that the same alert later disappears.
 Missing Alertmanager evidence remains `pending/unknown` and is never reported
 as resolved.
 
-`MONITOR_LOCAL_READ_ONLY=true` is reserved for the loopback-only local Compose deployment. It must not be used on a remotely reachable listener.
+Authenticated startup also requires one absolute `MONITOR_DATABASE_PATH`.
+Monitor uses that single SQLite file only for workspace-scoped incident
+acknowledgements, append-only operator notes, maintenance windows, and their
+idempotency receipts. It does not copy Prometheus samples, Tempo spans, Loki
+entries, Alertmanager alert state, or Owner business state. Alert management
+mutations require the exact `monitoring.alert.manage` permission and a caller
+`Idempotency-Key`; maintenance windows create exact non-regex Alertmanager
+silences for `owner` plus optional `service_name` and `alertname` matchers.
+
+`MONITOR_LOCAL_READ_ONLY=true` is reserved for the loopback-only local Compose
+deployment. It does not open SQLite or expose alert-management mutations and
+must not be used on a remotely reachable listener.
 
 ## Local stack
 

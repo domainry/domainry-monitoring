@@ -1,5 +1,5 @@
 import type {
-  AlertView,
+  AlertCenter,
   ControlInventory,
   Diagnosis,
   OwnerInventory,
@@ -88,7 +88,43 @@ export function readQueues(signal?: AbortSignal) {
 }
 
 export function readAlerts(signal?: AbortSignal) {
-  return request<{ alerts: AlertView[] }>("/api/monitoring/v2/alerts", signal)
+  return request<AlertCenter>("/api/monitoring/v2/alerts", signal)
+}
+
+async function mutateOperatorState<T>(path: string, method: "POST" | "DELETE", body: unknown, idempotencyKey: string): Promise<T> {
+  const response = await fetch(path, {
+    method,
+    headers: { Accept: "application/json", "Content-Type": "application/json", "Idempotency-Key": idempotencyKey },
+    credentials: "same-origin",
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  if (!response.ok) {
+    let code = "monitoring.operator_state_unavailable"
+    try {
+      const value = await response.json() as { code?: string }
+      if (value.code) code = value.code
+    } catch {
+      // Keep backend and proxy response bodies out of the operator UI.
+    }
+    throw new MonitorAPIError(`告警处置请求失败（HTTP ${response.status}）`, code, response.status)
+  }
+  return response.json() as Promise<T>
+}
+
+export function acknowledgeIncident(identity: import("./types").IncidentIdentity, note: string, key: string) {
+  return mutateOperatorState<import("./types").IncidentRecord>("/api/monitoring/v2/incidents/acknowledgements", "POST", { identity, note }, key)
+}
+
+export function addIncidentNote(identity: import("./types").IncidentIdentity, body: string, key: string) {
+  return mutateOperatorState<import("./types").IncidentRecord>("/api/monitoring/v2/incidents/notes", "POST", { identity, body }, key)
+}
+
+export function createMaintenanceWindow(input: { scope: import("./types").MaintenanceScope; starts_at: string; ends_at: string; reason: string; reference?: string }, key: string) {
+  return mutateOperatorState<import("./types").MaintenanceWindow>("/api/monitoring/v2/maintenance-windows", "POST", input, key)
+}
+
+export function cancelMaintenanceWindow(id: string, key: string) {
+  return mutateOperatorState<import("./types").MaintenanceWindow>(`/api/monitoring/v2/maintenance-windows/${encodeURIComponent(id)}`, "DELETE", undefined, key)
 }
 
 export function readPipeline(signal?: AbortSignal) {

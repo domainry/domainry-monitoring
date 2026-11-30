@@ -16,6 +16,14 @@ func (controlAlertReaderStub) Active(context.Context) ([]monitoringapplication.A
 	return []monitoringapplication.AlertView{}, nil
 }
 
+type maintenanceSilencerStub struct{}
+
+func (maintenanceSilencerStub) Ensure(context.Context, monitoringapplication.MaintenanceWindow) (string, error) {
+	return "silence-1", nil
+}
+
+func (maintenanceSilencerStub) Delete(context.Context, string) error { return nil }
+
 func TestOpenControlServiceRequiresPairedEndpointAndVerificationKey(t *testing.T) {
 	t.Setenv("MONITOR_CONTROL_ORIGIN", "http://127.0.0.1:8080")
 	t.Setenv("MONITOR_CONTROL_VERIFICATION_KEY_FILE", "")
@@ -42,5 +50,30 @@ func TestReadControlVerificationKeyBoundsInputWithoutLeakingSecret(t *testing.T)
 	_, err := readControlVerificationKey(path)
 	if err == nil || strings.Contains(err.Error(), "ssss") || strings.Contains(err.Error(), path) {
 		t.Fatalf("err=%v", err)
+	}
+}
+
+func TestOpenOperatorServiceRequiresOneAbsoluteSQLitePath(t *testing.T) {
+	t.Setenv("MONITOR_DATABASE_PATH", "")
+	if _, _, err := openOperatorService(t.Context(), controlAlertReaderStub{}, maintenanceSilencerStub{}); err == nil {
+		t.Fatal("missing database path accepted")
+	}
+	databasePath := filepath.Join(t.TempDir(), "monitor.db")
+	t.Setenv("MONITOR_DATABASE_PATH", databasePath)
+	service, database, err := openOperatorService(t.Context(), controlAlertReaderStub{}, maintenanceSilencerStub{})
+	if err != nil || service == nil || database == nil {
+		t.Fatalf("service=%v database=%v err=%v", service, database, err)
+	}
+	defer database.Close()
+	var count int
+	if err = database.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type='table' AND name LIKE '_monitor_%'`).Scan(&count); err != nil || count != 3 {
+		t.Fatalf("table count=%d err=%v", count, err)
+	}
+	info, err := os.Stat(databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("mode=%v", info.Mode().Perm())
 	}
 }

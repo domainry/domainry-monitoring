@@ -132,10 +132,10 @@ func TestMonitoringUsesTaggedDependencies(t *testing.T) {
 	}
 }
 
-func TestMonitoringObservabilityInfrastructureOwnsNoBusinessPersistence(t *testing.T) {
+func TestMonitoringPersistenceOwnsOnlyOperatorState(t *testing.T) {
 	root := repositoryRoot(t)
 	for _, forbidden := range []string{
-		"internal/infrastructure/persistence", "internal/persistence", "internal/repository", "internal/migration", "migrations",
+		"internal/persistence", "internal/repository", "internal/migration", "migrations",
 	} {
 		if _, err := os.Stat(filepath.Join(root, forbidden)); !os.IsNotExist(err) {
 			t.Errorf("Monitoring must not own persistence boundary %q", forbidden)
@@ -146,8 +146,32 @@ func TestMonitoringObservabilityInfrastructureOwnsNoBusinessPersistence(t *testi
 		t.Fatal(err)
 	}
 	for _, entry := range infrastructureEntries {
-		if !entry.IsDir() || entry.Name() != "observability" {
-			t.Errorf("Monitoring infrastructure may contain only observability adapters; found %q", entry.Name())
+		if !entry.IsDir() || (entry.Name() != "observability" && entry.Name() != "persistence") {
+			t.Errorf("Monitoring infrastructure may contain only observability and operator-state persistence adapters; found %q", entry.Name())
+		}
+	}
+	persistenceEntries, err := os.ReadDir(filepath.Join(root, "internal", "infrastructure", "persistence"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range persistenceEntries {
+		if !entry.IsDir() || entry.Name() != "operatorstate" {
+			t.Errorf("Monitoring persistence may contain only operatorstate; found %q", entry.Name())
+		}
+	}
+	storeSource, err := os.ReadFile(filepath.Join(root, "internal", "infrastructure", "persistence", "operatorstate", "store.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := string(storeSource)
+	for _, required := range []string{"_monitor_incidents", "_monitor_incident_notes", "_monitor_maintenance_windows"} {
+		if !strings.Contains(source, "CREATE TABLE IF NOT EXISTS "+required) {
+			t.Errorf("operator state schema is missing %s", required)
+		}
+	}
+	for _, forbidden := range []string{"_monitor_metrics", "_monitor_traces", "_monitor_logs", "owner_snapshots", "business_state", "prometheus_samples", "tempo_spans", "loki_entries"} {
+		if strings.Contains(strings.ToLower(source), forbidden) {
+			t.Errorf("operator state persistence must not copy telemetry or Owner business state: %s", forbidden)
 		}
 	}
 	content, err := os.ReadFile(filepath.Join(root, "go.mod"))

@@ -135,7 +135,10 @@ All host-published ports bind to loopback by default. Set a strong
 `MONITOR_LOCAL_READ_ONLY=true`; do not make this local stack reachable beyond
 a developer machine. A remotely reachable Monitor must disable that switch and
 configure `IDENTITY_ENDPOINT`, `IDENTITY_WORKSPACE_ID`, `IDENTITY_ISSUER`,
-`IDENTITY_AUDIENCE`, and `IDENTITY_SERVICE_ACCESS_TOKEN`.
+`IDENTITY_AUDIENCE`, and `IDENTITY_SERVICE_ACCESS_TOKEN`. It must also mount one
+durable directory and set an absolute `MONITOR_DATABASE_PATH` inside it. That
+SQLite file is Monitor-owned operator state only; the loopback local Compose
+intentionally does not create or mount it.
 
 Keep the local Compose read-only. A production deployment may enable recovery
 controls only by configuring both `MONITOR_CONTROL_ORIGIN` and

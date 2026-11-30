@@ -168,6 +168,62 @@ export interface AlertView {
   labels: Record<string, string>
 }
 
+export interface IncidentIdentity {
+  fingerprint: string
+  alert_name: string
+  owner: string
+  service?: string
+  started_at: string
+}
+
+export interface IncidentNote {
+  id: string
+  body: string
+  created_by: string
+  created_at: string
+}
+
+export interface IncidentRecord {
+  id: string
+  identity: IncidentIdentity
+  state: AlertView["state"]
+  acknowledged: boolean
+  acknowledged_by?: string
+  acknowledged_at?: string
+  acknowledgement_note?: string
+  notes: IncidentNote[]
+  created_at: string
+  updated_at: string
+}
+
+export interface MaintenanceScope {
+  owner: string
+  service?: string
+  alert_name?: string
+}
+
+export interface MaintenanceWindow {
+  id: string
+  scope: MaintenanceScope
+  starts_at: string
+  ends_at: string
+  reason: string
+  reference?: string
+  silence_id?: string
+  status: "provisioning" | "scheduled" | "active" | "expired" | "cancelled"
+  created_by: string
+  created_at: string
+  cancelled_by?: string
+  cancelled_at?: string
+}
+
+export interface AlertCenter {
+  alerts: AlertView[]
+  management_enabled: boolean
+  incidents: IncidentRecord[]
+  maintenance_windows: MaintenanceWindow[]
+}
+
 export interface PipelineSignal {
   key: "targets" | "metrics" | "traces" | "logs" | "alerts"
   label: string

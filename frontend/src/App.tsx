@@ -4,13 +4,13 @@ import {
   CircleGauge, DatabaseZap, ExternalLink, Gauge, GitBranch, HardDrive, LayoutDashboard,
   Menu, Network, RefreshCw, Search, ServerCog, ShieldAlert, TimerReset, Wrench, X,
 } from "lucide-react"
-import { executeControl, MonitorAPIError, readAlerts, readCapacity, readControls, readOverview, readPipeline, readQueues, readServices, readTraceLink, searchTraces } from "./api"
+import { acknowledgeIncident, addIncidentNote, cancelMaintenanceWindow, createMaintenanceWindow, executeControl, MonitorAPIError, readAlerts, readCapacity, readControls, readOverview, readPipeline, readQueues, readServices, readTraceLink, searchTraces } from "./api"
 import {
   availabilityLabel, formatBytes, formatDateTime, formatDuration, formatNumber, formatSeconds,
   severityLabel, toneForStatus, traceStatusLabel,
 } from "./format"
 import type {
-  AlertView, CapacityEvidence, ControlEvidence, ControlInventory, Diagnosis, OwnerInventory, Overview, PipelineSignal, PipelineSnapshot, QueueEvidence, QueueSnapshot,
+  AlertCenter, AlertView, CapacityEvidence, ControlEvidence, ControlInventory, Diagnosis, IncidentIdentity, OwnerInventory, Overview, PipelineSignal, PipelineSnapshot, QueueEvidence, QueueSnapshot,
   RecoveryControlInput, RecoveryControlReceipt, TraceFilters, TraceSearchResult, TraceSummary,
 } from "./types"
 import { useResource, type ResourceState } from "./use-resource"
@@ -424,7 +424,7 @@ function RecoveryControlPanel({ control, alerts, alertsState, onClose }: {
   </section>
 }
 
-function ControlsPage({ state, reload, alertsState }: { state: ResourceState<ControlInventory>; reload: () => void; alertsState: ResourceState<{ alerts: AlertView[] }> }) {
+function ControlsPage({ state, reload, alertsState }: { state: ResourceState<ControlInventory>; reload: () => void; alertsState: ResourceState<AlertCenter> }) {
   const owner = currentQuery("owner")
   const [selected, setSelected] = useState<ControlEvidence>()
   return <StateSurface state={state} title="恢复控制能力" onRetry={reload}>{(value) => {
@@ -442,16 +442,99 @@ function ControlsPage({ state, reload, alertsState }: { state: ResourceState<Con
   }}</StateSurface>
 }
 
-function AlertsPage({ state, reload }: { state: ResourceState<{ alerts: AlertView[] }>; reload: () => void }) {
+function incidentIdentity(alert: AlertView): IncidentIdentity {
+  return { fingerprint: alert.fingerprint, alert_name: alert.name, owner: alert.owner, service: alert.service, started_at: alert.started_at }
+}
+
+function operatorKey() {
+  return `monitor-${crypto.randomUUID()}`
+}
+
+function AlertsPage({ state, reload }: { state: ResourceState<AlertCenter>; reload: () => void }) {
   const owner = currentQuery("owner")
+  const [selected, setSelected] = useState<AlertView>()
+  const [text, setText] = useState("")
+  const [working, setWorking] = useState("")
+  const [failure, setFailure] = useState("")
+  const [maintenanceOwner, setMaintenanceOwner] = useState(owner)
+  const [maintenanceService, setMaintenanceService] = useState("")
+  const [maintenanceAlert, setMaintenanceAlert] = useState("")
+  const [maintenanceReason, setMaintenanceReason] = useState("")
+  const [maintenanceHours, setMaintenanceHours] = useState("2")
+  async function perform(kind: "ack" | "note" | "maintenance") {
+    if (!selected) return
+    setWorking(kind)
+    setFailure("")
+    try {
+      const identity = incidentIdentity(selected)
+      if (kind === "ack") await acknowledgeIncident(identity, text.trim(), operatorKey())
+      if (kind === "note") await addIncidentNote(identity, text.trim(), operatorKey())
+      if (kind === "maintenance") {
+        const startsAt = new Date()
+        const endsAt = new Date(startsAt.getTime() + 2 * 60 * 60_000)
+        await createMaintenanceWindow({ scope: { owner: selected.owner, service: selected.service, alert_name: selected.name }, starts_at: startsAt.toISOString(), ends_at: endsAt.toISOString(), reason: text.trim() || `Investigate ${selected.name}` }, operatorKey())
+      }
+      setText("")
+      reload()
+    } catch (error) {
+      setFailure(error instanceof MonitorAPIError ? error.code : "monitoring.operator_state_unavailable")
+    } finally {
+      setWorking("")
+    }
+  }
+  async function cancelWindow(id: string) {
+    setWorking(id)
+    setFailure("")
+    try {
+      await cancelMaintenanceWindow(id, operatorKey())
+      reload()
+    } catch (error) {
+      setFailure(error instanceof MonitorAPIError ? error.code : "monitoring.operator_state_unavailable")
+    } finally {
+      setWorking("")
+    }
+  }
+  async function createPlannedMaintenance() {
+    const hours = Number(maintenanceHours)
+    if (!maintenanceOwner.trim() || !maintenanceReason.trim() || !Number.isFinite(hours) || hours <= 0 || hours > 2160) return
+    setWorking("planned")
+    setFailure("")
+    try {
+      const startsAt = new Date()
+      await createMaintenanceWindow({
+        scope: { owner: maintenanceOwner.trim(), service: maintenanceService.trim() || undefined, alert_name: maintenanceAlert.trim() || undefined },
+        starts_at: startsAt.toISOString(), ends_at: new Date(startsAt.getTime() + hours * 60 * 60_000).toISOString(), reason: maintenanceReason.trim(),
+      }, operatorKey())
+      setMaintenanceReason("")
+      reload()
+    } catch (error) {
+      setFailure(error instanceof MonitorAPIError ? error.code : "monitoring.operator_state_unavailable")
+    } finally {
+      setWorking("")
+    }
+  }
   return <StateSurface state={state} title="告警" onRetry={reload}>{(value) => {
     const alerts = value.alerts.filter((alert) => !owner || alert.owner === owner)
-    return <section className="surface alerts-page"><SectionHeader kicker="ALERTMANAGER" title={`${alerts.length} 条活跃或抑制告警`} action={<ActiveFilter owner={owner} onClear={() => navigate("alerts")} />}/>{alerts.length === 0 ? <EmptyState title={owner ? `Owner ${owner} 当前没有告警` : "当前没有告警"} description="这代表规则没有 firing；不代表缺测目标健康，请同时检查采集链路。" action={owner ? <button className="secondary-button" onClick={() => navigate("services", { owner })}>返回 Owner 详情</button> : undefined} /> : <AlertList alerts={alerts} expanded />}</section>
+    const selectedIncident = selected ? value.incidents.find((item) => item.identity.fingerprint === selected.fingerprint && item.identity.started_at === selected.started_at) : undefined
+    const windows = value.maintenance_windows.filter((item) => !owner || item.scope.owner === owner)
+    return <div className="incident-page">
+      {value.management_enabled ? <section className="surface incident-workbench">
+        <SectionHeader kicker="OPERATOR STATE" title={selected ? selected.summary || selected.name : "选择告警开始处置"} action={<span className="readonly-badge is-enabled">MANAGEMENT ENABLED</span>} />
+        {selected ? <div className="incident-console">
+          <div className="incident-context"><StatusPill tone={selected.severity === "critical" ? "critical" : "warning"}>{selected.state}</StatusPill><strong>{selected.owner} · {selected.service || "unknown service"}</strong><code>{selected.fingerprint}</code><small>触发于 {formatDateTime(selected.started_at)}</small></div>
+          <div className="incident-editor"><label><span>确认说明 / 运维备注 / 维护原因</span><textarea value={text} onChange={(event) => setText(event.target.value)} maxLength={2048} placeholder="记录判断依据、负责人或处理计划" /></label><div className="incident-buttons"><button className="secondary-button" disabled={!!working || selectedIncident?.acknowledged} onClick={() => perform("ack")}>{selectedIncident?.acknowledged ? "已确认" : working === "ack" ? "确认中…" : "确认告警"}</button><button className="secondary-button" disabled={!!working || !text.trim()} onClick={() => perform("note")}>{working === "note" ? "记录中…" : "添加备注"}</button><button className="primary-button" disabled={!!working} onClick={() => perform("maintenance")}>{working === "maintenance" ? "创建中…" : "建立 2 小时维护窗"}</button></div>{failure ? <p className="operator-error">处置失败：{failure}</p> : null}</div>
+          {selectedIncident ? <div className="incident-history"><strong>{selectedIncident.acknowledged ? `已由 ${selectedIncident.acknowledged_by} 确认` : "尚未确认"}</strong>{selectedIncident.acknowledgement_note ? <p>{selectedIncident.acknowledgement_note}</p> : null}{selectedIncident.notes.map((note) => <div key={note.id}><span>{note.created_by}</span><p>{note.body}</p><time>{formatDateTime(note.created_at)}</time></div>)}</div> : <div className="incident-history is-empty">尚无持久化处置记录</div>}
+        </div> : <div className="incident-placeholder"><BellRing /><span><strong>处置证据与遥测证据分开保存</strong><small>Monitor SQLite 只保存确认、备注和维护窗；告警状态仍来自 Alertmanager。</small></span></div>}
+      </section> : <section className="control-callout"><ShieldAlert /><div><strong>本地只读模式</strong><p>没有打开 Monitor SQLite，也不会创建 Alertmanager silence。生产 Identity 边界启用后才显示处置动作。</p></div></section>}
+      <section className="surface alerts-page"><SectionHeader kicker="ALERTMANAGER" title={`${alerts.length} 条活跃或抑制告警`} action={<ActiveFilter owner={owner} onClear={() => navigate("alerts")} />}/>{alerts.length === 0 ? <EmptyState title={owner ? `Owner ${owner} 当前没有告警` : "当前没有告警"} description="这代表规则没有 firing；不代表缺测目标健康，请同时检查采集链路。" action={owner ? <button className="secondary-button" onClick={() => navigate("services", { owner })}>返回 Owner 详情</button> : undefined} /> : <div>{value.management_enabled ? <div className="alert-selection-hint">选择一条告警查看确认、备注与维护窗</div> : null}<div onClick={(event) => { const article = (event.target as HTMLElement).closest<HTMLElement>("[data-alert-key]"); if (article) setSelected(alerts.find((item) => `${item.fingerprint}:${item.started_at}` === article.dataset.alertKey)) }}><AlertList alerts={alerts} expanded selectable={value.management_enabled} /></div></div>}</section>
+      {value.incidents.length > 0 ? <section className="surface incident-ledger"><SectionHeader kicker="INCIDENT LEDGER" title={`${value.incidents.length} 条最近处置记录`} />{value.incidents.map((incident) => <article key={incident.id}><StatusPill tone={incident.state === "resolved" ? "normal" : "warning"}>{incident.state}</StatusPill><div><strong>{incident.identity.alert_name}</strong><small>{incident.identity.owner} · {incident.identity.service || "unknown service"}</small></div><span>{incident.acknowledged ? `已确认 · ${incident.notes.length} 条备注` : `${incident.notes.length} 条备注`}</span><time>{formatDateTime(incident.updated_at)}</time></article>)}</section> : null}
+      <section className="surface maintenance-list"><SectionHeader kicker="ALERTMANAGER SILENCES" title={`${windows.length} 个维护窗`} />{value.management_enabled ? <div className="maintenance-composer"><label><span>Owner *</span><input value={maintenanceOwner} onChange={(event) => setMaintenanceOwner(event.target.value)} placeholder="report" /></label><label><span>Service</span><input value={maintenanceService} onChange={(event) => setMaintenanceService(event.target.value)} placeholder="domainry-runtime" /></label><label><span>Alert name</span><input value={maintenanceAlert} onChange={(event) => setMaintenanceAlert(event.target.value)} placeholder="留空表示该 Owner 全部告警" /></label><label><span>时长（小时）</span><input type="number" min="0.1" max="2160" step="0.5" value={maintenanceHours} onChange={(event) => setMaintenanceHours(event.target.value)} /></label><label className="is-wide"><span>维护原因 *</span><input value={maintenanceReason} onChange={(event) => setMaintenanceReason(event.target.value)} maxLength={512} placeholder="变更、升级或容量操作" /></label><button className="primary-button" disabled={working === "planned" || !maintenanceOwner.trim() || !maintenanceReason.trim()} onClick={createPlannedMaintenance}>{working === "planned" ? "创建中…" : "创建维护窗"}</button></div> : null}{windows.length === 0 ? <EmptyState compact title="没有维护窗" description="维护窗会以精确 owner / service / alertname matcher 写入 Alertmanager。" /> : windows.map((window) => <article key={window.id}><div><StatusPill tone={window.status === "active" ? "normal" : window.status === "cancelled" || window.status === "expired" ? "unknown" : "warning"}>{window.status}</StatusPill><strong>{window.scope.owner}{window.scope.service ? ` · ${window.scope.service}` : ""}</strong><small>{window.scope.alert_name || "all alerts"}</small></div><p>{window.reason}</p><time>{formatDateTime(window.starts_at)} → {formatDateTime(window.ends_at)}</time>{value.management_enabled && window.status !== "cancelled" && window.status !== "expired" ? <button className="secondary-button" disabled={working === window.id} onClick={() => cancelWindow(window.id)}>{working === window.id ? "取消中…" : "取消维护窗"}</button> : null}</article>)}</section>
+    </div>
   }}</StateSurface>
 }
 
-function AlertList({ alerts, expanded = false }: { alerts: AlertView[]; expanded?: boolean }) {
-  return <div className="alert-list">{alerts.map((alert) => <article className="alert-row" key={alert.fingerprint || `${alert.name}:${alert.started_at}`} data-tone={alert.severity === "critical" ? "critical" : "warning"}>
+function AlertList({ alerts, expanded = false, selectable = false }: { alerts: AlertView[]; expanded?: boolean; selectable?: boolean }) {
+  return <div className="alert-list">{alerts.map((alert) => <article className={`alert-row ${selectable ? "is-selectable" : ""}`} key={alert.fingerprint || `${alert.name}:${alert.started_at}`} data-alert-key={`${alert.fingerprint}:${alert.started_at}`} data-tone={alert.severity === "critical" ? "critical" : "warning"}>
     <span className="alert-icon"><AlertTriangle /></span><div className="alert-copy"><div><StatusPill tone={alert.severity === "critical" ? "critical" : "warning"}>{alert.state === "suppressed" ? "已抑制" : alert.severity || "告警"}</StatusPill><strong>{alert.summary || alert.name}</strong></div><p>{expanded ? alert.description : `${alert.owner || "unknown owner"}${alert.service ? ` · ${alert.service}` : ""}`}</p>{expanded ? <small>{alert.owner || "unknown owner"} · {alert.service || "unknown service"} · 触发于 {formatDateTime(alert.started_at)}</small> : null}</div><div className="alert-actions">{alert.runbook_url ? <a href={alert.runbook_url.startsWith("http") ? alert.runbook_url : `/${alert.runbook_url.replace(/^\/+/, "")}`} target="_blank" rel="noreferrer">Runbook <ArrowUpRight /></a> : null}{alert.dashboard_url ? <a href={alert.dashboard_url}>诊断 <ChevronRight /></a> : null}</div>
   </article>)}</div>
 }

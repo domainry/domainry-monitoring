@@ -1,12 +1,15 @@
 package alertmanager
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	monitoring "github.com/domainry/domainry-monitoring/internal/application/monitoring"
 )
 
 func TestActiveProjectsAlertsAndKeepsSuppressionExplicit(t *testing.T) {
@@ -37,6 +40,65 @@ func TestActiveProjectsAlertsAndKeepsSuppressionExplicit(t *testing.T) {
 		if !strings.Contains(query, expected) {
 			t.Fatalf("query=%q missing %q", query, expected)
 		}
+	}
+}
+
+func TestEnsureMaintenanceCreatesExactSilenceAndReusesIt(t *testing.T) {
+	var posted bytes.Buffer
+	getCalls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		switch {
+		case request.Method == http.MethodGet && request.URL.Path == "/api/v2/silences":
+			getCalls++
+			if getCalls == 1 {
+				_, _ = response.Write([]byte(`[]`))
+				return
+			}
+			_, _ = response.Write([]byte(`[{
+          "id":"silence-1","createdBy":"domainry-monitor","comment":"domainry-monitor maintenance/maintenance_0123456789abcdef0123456789abcdef",
+          "matchers":[{"name":"alertname","value":"DomainryQueueStalled","isRegex":false,"isEqual":true},{"name":"owner","value":"report","isRegex":false,"isEqual":true},{"name":"service_name","value":"domainry-runtime","isRegex":false,"isEqual":true}],"status":{"state":"active"}
+        }]`))
+		case request.Method == http.MethodPost && request.URL.Path == "/api/v2/silences":
+			posted.Reset()
+			_, _ = posted.ReadFrom(request.Body)
+			_, _ = response.Write([]byte(`{"silenceID":"silence-1"}`))
+		default:
+			response.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(server.Close)
+	client, err := NewClient(Config{Endpoint: server.URL, HTTPClient: server.Client()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	window := monitoring.MaintenanceWindow{ID: "maintenance_0123456789abcdef0123456789abcdef", Scope: monitoring.MaintenanceScope{Owner: "report", Service: "domainry-runtime", AlertName: "DomainryQueueStalled"}, StartsAt: time.Now().UTC(), EndsAt: time.Now().UTC().Add(time.Hour)}
+	id, err := client.Ensure(t.Context(), window)
+	if err != nil || id != "silence-1" {
+		t.Fatalf("id=%q err=%v", id, err)
+	}
+	if !bytes.Contains(posted.Bytes(), []byte(`"name":"owner"`)) || !bytes.Contains(posted.Bytes(), []byte(`"isEqual":true`)) || bytes.Contains(posted.Bytes(), []byte(`"isRegex":true`)) {
+		t.Fatalf("posted=%s", posted.String())
+	}
+	id, err = client.Ensure(t.Context(), window)
+	if err != nil || id != "silence-1" || getCalls != 2 {
+		t.Fatalf("reused id=%q calls=%d err=%v", id, getCalls, err)
+	}
+}
+
+func TestDeleteMaintenanceTreatsMissingSilenceAsIdempotent(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		if request.Method != http.MethodDelete || request.URL.Path != "/api/v2/silence/silence-1" {
+			t.Fatalf("request=%s %s", request.Method, request.URL.Path)
+		}
+		response.WriteHeader(http.StatusNotFound)
+	}))
+	t.Cleanup(server.Close)
+	client, err := NewClient(Config{Endpoint: server.URL, HTTPClient: server.Client()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = client.Delete(t.Context(), "silence-1"); err != nil {
+		t.Fatal(err)
 	}
 }
 
