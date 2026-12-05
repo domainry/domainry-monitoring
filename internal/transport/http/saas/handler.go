@@ -196,14 +196,14 @@ func (s *Handler) executeControl(w stdhttp.ResponseWriter, r *stdhttp.Request) {
 		ResourceType: input.ResourceType, ResourceID: input.ResourceID, Reason: input.Reason, Reference: input.Reference, ExpectedRevision: input.ExpectedRevision,
 	}
 	identity, ok := identitysdk.RequestIdentityFromContext(r.Context())
-	if !ok || !identity.Principal.Known || strings.TrimSpace(identity.AccessToken) == "" || strings.TrimSpace(identity.Principal.WorkspaceID) == "" {
+	if !ok || !identity.Principal.Known || strings.TrimSpace(identity.AccessToken) == "" || strings.TrimSpace(identity.Principal.TenantID) == "" {
 		writeProductError(w, r, stdhttp.StatusUnauthorized, "monitoring.control_identity_required")
 		return
 	}
 	receipt, err := s.controlService.Execute(r.Context(), monitoringapplication.RecoveryControlCommand{
 		Request: request,
 		Credential: monitoringapplication.ControlCredential{
-			Authorization: "Bearer " + identity.AccessToken, WorkspaceID: identity.Principal.WorkspaceID,
+			Authorization: "Bearer " + identity.AccessToken, TenantID: identity.Principal.TenantID,
 		},
 		IdempotencyKey: r.Header.Get("Idempotency-Key"), AlertFingerprint: input.AlertFingerprint, VerificationProof: input.VerificationProof,
 	})
@@ -428,10 +428,10 @@ func decodeProductMutation(w stdhttp.ResponseWriter, r *stdhttp.Request, target 
 
 func operatorPrincipal(r *stdhttp.Request) (monitoringapplication.OperatorPrincipal, bool) {
 	identity, ok := identitysdk.RequestIdentityFromContext(r.Context())
-	if !ok || !identity.Principal.Known || strings.TrimSpace(identity.Principal.WorkspaceID) == "" || strings.TrimSpace(identity.Principal.UserID) == "" {
+	if !ok || !identity.Principal.Known || strings.TrimSpace(identity.Principal.TenantID) == "" || strings.TrimSpace(identity.Principal.UserID) == "" {
 		return monitoringapplication.OperatorPrincipal{}, false
 	}
-	return monitoringapplication.OperatorPrincipal{WorkspaceID: identity.Principal.WorkspaceID, SubjectID: identity.Principal.UserID}, true
+	return monitoringapplication.OperatorPrincipal{TenantID: identity.Principal.TenantID, SubjectID: identity.Principal.UserID}, true
 }
 
 func writeOperatorResult(w stdhttp.ResponseWriter, r *stdhttp.Request, result any, err error) {

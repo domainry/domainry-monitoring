@@ -30,11 +30,11 @@ func testStore(t *testing.T) (*Store, *sql.DB) {
 	return store, database
 }
 
-func TestIncidentMutationsAreWorkspaceScopedAndStrictlyIdempotent(t *testing.T) {
+func TestIncidentMutationsAreTenantScopedAndStrictlyIdempotent(t *testing.T) {
 	store, _ := testStore(t)
 	now := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
 	identity := monitoring.IncidentIdentity{Fingerprint: "0123456789abcdef", AlertName: "DomainryQueueStalled", Owner: "report", Service: "domainry-runtime", StartedAt: now.Add(-time.Hour)}
-	principal := monitoring.OperatorPrincipal{WorkspaceID: "workspace-a", SubjectID: "operator-a"}
+	principal := monitoring.OperatorPrincipal{TenantID: "tenant-a", SubjectID: "operator-a"}
 	ack := monitoring.IncidentAcknowledgeCommand{Identity: identity, Note: "Investigating", Principal: principal, IdempotencyKey: "acknowledge-incident-1"}
 	first, err := store.Acknowledge(t.Context(), ack, now)
 	if err != nil || !first.Acknowledged || first.AcknowledgedBy != "operator-a" {
@@ -58,16 +58,16 @@ func TestIncidentMutationsAreWorkspaceScopedAndStrictlyIdempotent(t *testing.T) 
 	if err != nil || len(replayed.Notes) != 1 || replayed.Notes[0].ID != recorded.Notes[0].ID {
 		t.Fatalf("replayed=%#v err=%v", replayed, err)
 	}
-	other, found, err := store.Incident(t.Context(), monitoring.OperatorPrincipal{WorkspaceID: "workspace-b", SubjectID: "operator-a"}, identity.ID())
+	other, found, err := store.Incident(t.Context(), monitoring.OperatorPrincipal{TenantID: "tenant-b", SubjectID: "operator-a"}, identity.ID())
 	if err != nil || found || other.ID != "" {
-		t.Fatalf("cross workspace record=%#v found=%v err=%v", other, found, err)
+		t.Fatalf("cross tenant record=%#v found=%v err=%v", other, found, err)
 	}
 }
 
 func TestMaintenanceReservationSurvivesRetryAndCancellationIsExact(t *testing.T) {
 	store, _ := testStore(t)
 	now := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
-	principal := monitoring.OperatorPrincipal{WorkspaceID: "workspace-a", SubjectID: "operator-a"}
+	principal := monitoring.OperatorPrincipal{TenantID: "tenant-a", SubjectID: "operator-a"}
 	command := monitoring.MaintenanceCreateCommand{
 		Scope:    monitoring.MaintenanceScope{Owner: "report", Service: "domainry-runtime", AlertName: "DomainryQueueStalled"},
 		StartsAt: now, EndsAt: now.Add(2 * time.Hour), Reason: "Drain queue", Reference: "INC-42", Principal: principal, IdempotencyKey: "maintenance-create-1",
@@ -125,10 +125,10 @@ func TestSchemaContainsOnlyMonitorOperatorStateTables(t *testing.T) {
 	}
 }
 
-func TestTraceCurationIsWorkspaceScopedAndStrictlyIdempotent(t *testing.T) {
+func TestTraceCurationIsTenantScopedAndStrictlyIdempotent(t *testing.T) {
 	store, _ := testStore(t)
 	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
-	principal := monitoring.OperatorPrincipal{WorkspaceID: "workspace-a", SubjectID: "operator-a"}
+	principal := monitoring.OperatorPrincipal{TenantID: "tenant-a", SubjectID: "operator-a"}
 	reference := monitoring.TraceReference{TraceID: "0123456789abcdef0123456789abcdef", Owner: "agent", OwnerExecutionID: "execution-42", ThreadID: "agentthread_42", Status: monitoring.TraceStatusError, StartedAt: now.Add(-time.Minute)}
 	feedbackCommand := monitoring.TraceFeedbackCommand{TraceID: reference.TraceID, Rating: "negative", Note: "bad", Principal: principal, IdempotencyKey: "feedback-1"}
 	feedback := monitoring.TraceFeedback{ID: "feedback_0123456789abcdef0123456789abcdef", Trace: reference, Rating: "negative", Note: "bad", CreatedBy: principal.SubjectID, CreatedAt: now}
@@ -154,9 +154,9 @@ func TestTraceCurationIsWorkspaceScopedAndStrictlyIdempotent(t *testing.T) {
 	if err != nil || len(feedbackItems) != 1 || len(caseItems) != 1 {
 		t.Fatalf("feedback=%#v cases=%#v err=%v", feedbackItems, caseItems, err)
 	}
-	otherFeedback, otherCases, err := store.TraceCurationSnapshot(t.Context(), monitoring.OperatorPrincipal{WorkspaceID: "workspace-b", SubjectID: "operator-a"}, 20)
+	otherFeedback, otherCases, err := store.TraceCurationSnapshot(t.Context(), monitoring.OperatorPrincipal{TenantID: "tenant-b", SubjectID: "operator-a"}, 20)
 	if err != nil || len(otherFeedback) != 0 || len(otherCases) != 0 {
-		t.Fatalf("cross workspace feedback=%#v cases=%#v err=%v", otherFeedback, otherCases, err)
+		t.Fatalf("cross tenant feedback=%#v cases=%#v err=%v", otherFeedback, otherCases, err)
 	}
 }
 
@@ -191,7 +191,7 @@ func TestOperatorServiceRetainsProvisioningReservationForSafeRetry(t *testing.T)
 	}
 	command := monitoring.MaintenanceCreateCommand{
 		Scope: monitoring.MaintenanceScope{Owner: "report"}, StartsAt: now, EndsAt: now.Add(time.Hour), Reason: "Deploy report worker",
-		Principal: monitoring.OperatorPrincipal{WorkspaceID: "workspace-a", SubjectID: "operator-a"}, IdempotencyKey: "maintenance-safe-retry-1",
+		Principal: monitoring.OperatorPrincipal{TenantID: "tenant-a", SubjectID: "operator-a"}, IdempotencyKey: "maintenance-safe-retry-1",
 	}
 	if _, err = service.CreateMaintenance(t.Context(), command); monitoring.OperatorStateErrorCodeOf(err) != monitoring.OperatorStateUnavailable {
 		t.Fatalf("first err=%v", err)
@@ -215,7 +215,7 @@ func TestOperatorServiceRequiresExactActiveAlertBeforeNewIncident(t *testing.T) 
 		t.Fatal(err)
 	}
 	identity := monitoring.IncidentIdentity{Fingerprint: alert.Fingerprint, AlertName: alert.Name, Owner: alert.Owner, Service: "different-service", StartedAt: alert.StartedAt}
-	_, err = service.AddNote(t.Context(), monitoring.IncidentNoteCommand{Identity: identity, Body: "Investigating", Principal: monitoring.OperatorPrincipal{WorkspaceID: "workspace-a", SubjectID: "operator-a"}, IdempotencyKey: "incident-note-exact-alert-1"})
+	_, err = service.AddNote(t.Context(), monitoring.IncidentNoteCommand{Identity: identity, Body: "Investigating", Principal: monitoring.OperatorPrincipal{TenantID: "tenant-a", SubjectID: "operator-a"}, IdempotencyKey: "incident-note-exact-alert-1"})
 	if monitoring.OperatorStateErrorCodeOf(err) != monitoring.OperatorStateAlertNotActive {
 		t.Fatalf("err=%v", err)
 	}

@@ -15,12 +15,12 @@ import (
 )
 
 type OperatorPrincipal struct {
-	WorkspaceID string
-	SubjectID   string
+	TenantID  string
+	SubjectID string
 }
 
 func (principal OperatorPrincipal) validate() error {
-	if !boundedOperatorText(principal.WorkspaceID, 256) || !boundedOperatorText(principal.SubjectID, 256) {
+	if !boundedOperatorText(principal.TenantID, 256) || !boundedOperatorText(principal.SubjectID, 256) {
 		return errors.New("Monitoring operator principal is invalid")
 	}
 	return nil

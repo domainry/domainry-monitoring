@@ -3,16 +3,16 @@ module github.com/domainry/domainry-monitoring
 go 1.26.0
 
 require (
-	github.com/domainry/domainry-foundation v0.2.38
-	github.com/domainry/domainry-identity-sdk v0.1.46
-	github.com/domainry/domainry-monitoring-sdk v0.2.8
+	github.com/domainry/domainry-foundation v0.2.39
+	github.com/domainry/domainry-identity-sdk v0.1.50
+	github.com/domainry/domainry-monitoring-sdk v0.2.9
 	modernc.org/sqlite v1.42.2
 )
 
 require (
 	github.com/cenkalti/backoff/v5 v5.0.3 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
-	github.com/domainry/domainry-orm v0.1.35 // indirect
+	github.com/domainry/domainry-orm v0.1.36 // indirect
 	github.com/dustin/go-humanize v1.0.1 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect

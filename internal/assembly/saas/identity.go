@@ -24,7 +24,7 @@ func OpenIdentityBoundary(ctx context.Context, factory identitysdk.Factory, appl
 	if factory == nil {
 		return nil, errors.New("monitoring Identity factory is required")
 	}
-	if !application.WorkspaceID.Valid() || !application.ApplicationKey.Valid() {
+	if !application.TenantID.Valid() || !application.ApplicationKey.Valid() {
 		return nil, errors.New("monitoring Identity application scope is invalid")
 	}
 	binding, err := factory.Open(ctx, application)

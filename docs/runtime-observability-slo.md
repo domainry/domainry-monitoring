@@ -8,7 +8,7 @@ only generates deployment wiring and does not carry a second rule set.
 
 Metrics may use only bounded dimensions such as `service`, `method`, templated
 `route`, `status_class`, `outcome`, `state`, `kind`, `signal`, and `owner`.
-Workspace, user, record, raw URL, provider endpoint, request, trace, and payload
+Tenant, user, record, raw URL, provider endpoint, request, trace, and payload
 identities are forbidden metric labels.
 
 ## Initial objectives

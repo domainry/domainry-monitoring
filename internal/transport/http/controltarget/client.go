@@ -85,7 +85,7 @@ func (client *Client) Execute(ctx context.Context, request monitoringcontract.Co
 	httpRequest.Header.Set("Accept", "application/json")
 	httpRequest.Header.Set("Content-Type", "application/json")
 	httpRequest.Header.Set("Authorization", credential.Authorization)
-	httpRequest.Header.Set("X-Workspace-ID", credential.WorkspaceID)
+	httpRequest.Header.Set("X-Tenant-ID", credential.TenantID)
 	httpRequest.Header.Set("Idempotency-Key", idempotencyKey)
 	response, err := client.httpClient.Do(httpRequest)
 	if err != nil {

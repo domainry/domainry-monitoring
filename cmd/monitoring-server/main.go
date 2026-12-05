@@ -113,7 +113,7 @@ func run() (runErr error) {
 	if !allowLocalRead {
 		identityConfig := identityremote.ConfigFromEnvironment()
 		application := identitysdk.ApplicationRef{
-			WorkspaceID:    identitysdk.WorkspaceID(strings.TrimSpace(identityConfig.WorkspaceID)),
+			TenantID:       identitysdk.TenantID(strings.TrimSpace(identityConfig.TenantID)),
 			ApplicationKey: identitysdk.ApplicationKey(strings.TrimSpace(identityConfig.Audience)),
 		}
 		productIdentity, err = monitoringsaas.OpenIdentityBoundary(lifecycle, identityremote.NewFactory(identityConfig), application)

@@ -8,7 +8,7 @@ import (
 func TestDiagnoseCapacityMakesCurrentLimitHeadroomAndETAExplicit(t *testing.T) {
 	now := time.Date(2026, 11, 29, 16, 0, 0, 0, time.UTC)
 	diagnosis := DiagnoseCapacity(now, CapacityEvidence{
-		Key: "agent_workspace_queue", Owner: "agent", ResourceKind: "queue", Availability: SignalAvailable,
+		Key: "agent_tenant_queue", Owner: "agent", ResourceKind: "queue", Availability: SignalAvailable,
 		ObservedAt: now, Freshness: time.Minute, Current: number(96), Limit: number(100), ArrivalRate: number(7), CompletionRate: number(5), Backlog: number(96),
 	})
 	if diagnosis.Severity != SeverityCritical || diagnosis.Code != "capacity.queue_not_converging" || diagnosis.Evidence.Headroom == nil || *diagnosis.Evidence.Headroom != 4 || diagnosis.Evidence.ExhaustionETASeconds == nil || *diagnosis.Evidence.ExhaustionETASeconds != 2 {

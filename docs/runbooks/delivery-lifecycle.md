@@ -40,7 +40,7 @@ and a valid 32-byte SHA-256 model digest. A degraded dependency means durable
 Release identity is incomplete, not that an external artifact server timed
 out. Stop further deployment for the affected Release, inspect the command and
 trace that wrote it, and repair the source invariant before recreating the
-Release. Monitor metrics intentionally omit Release, Product, Workspace, hash,
+Release. Monitor metrics intentionally omit Release, Product, Tenant, hash,
 and environment identifiers.
 
 ## Deployment completion SLO

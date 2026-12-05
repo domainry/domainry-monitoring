@@ -124,7 +124,7 @@ func TestMonitorOwnsRuntimeDashboardRulesAndRunbooks(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := strings.ToLower(string(raw))
-	for _, forbidden := range []string{"workspace_id", "user_id", "record_id", "raw_path", "url=", "endpoint=", "table=", "table_name"} {
+	for _, forbidden := range []string{"tenant_id", "user_id", "record_id", "raw_path", "url=", "endpoint=", "table=", "table_name"} {
 		if strings.Contains(text, forbidden) {
 			t.Fatalf("Runtime dashboard contains unbounded dimension %q", forbidden)
 		}
@@ -300,15 +300,15 @@ func TestMonitorOwnsAgentAlertsAndRunbook(t *testing.T) {
 	}
 	text := string(rules)
 	for _, required := range []string{
-		"DomainryAgentWorkspaceQueueCritical", "DomainryAgentWorkerSlotsExhausted", "DomainryAgentModelBudgetCritical",
+		"DomainryAgentTenantQueueCritical", "DomainryAgentWorkerSlotsExhausted", "DomainryAgentModelBudgetCritical",
 		"DomainryAgentTaskQueueStalled", "DomainryAgentTaskCompletionSLOBreached", "DomainryAgentModelUnavailable",
-		"docs/runbooks/agent-capacity.md#workspace-admission", "docs/runbooks/agent-capacity.md#task-queue",
+		"docs/runbooks/agent-capacity.md#tenant-admission", "docs/runbooks/agent-capacity.md#task-queue",
 	} {
 		if !strings.Contains(text, required) {
 			t.Fatalf("Agent alert assets are missing %q", required)
 		}
 	}
-	for _, forbidden := range []string{"workspace_id", "user_id", "conversation_id", "run_id", "task_id"} {
+	for _, forbidden := range []string{"tenant_id", "user_id", "conversation_id", "run_id", "task_id"} {
 		if strings.Contains(strings.ToLower(text), forbidden) {
 			t.Fatalf("Agent alert rules contain high-cardinality label %q", forbidden)
 		}
@@ -346,7 +346,7 @@ func TestMonitorOwnsIntegrationAlertsAndRunbook(t *testing.T) {
 			t.Fatalf("Integration alert assets are missing %q", required)
 		}
 	}
-	for _, forbidden := range []string{"workspace_id", "user_id", "connection_id", "invocation_id", "run_id"} {
+	for _, forbidden := range []string{"tenant_id", "user_id", "connection_id", "invocation_id", "run_id"} {
 		if strings.Contains(strings.ToLower(text), forbidden) {
 			t.Fatalf("Integration alert rules contain high-cardinality label %q", forbidden)
 		}
@@ -385,7 +385,7 @@ func TestMonitorOwnsKnowledgeAlertsAndRunbook(t *testing.T) {
 			t.Fatalf("Knowledge alert assets are missing %q", required)
 		}
 	}
-	for _, forbidden := range []string{"workspace_id", "user_id", "library_id", "document_id", "page_id"} {
+	for _, forbidden := range []string{"tenant_id", "user_id", "library_id", "document_id", "page_id"} {
 		if strings.Contains(strings.ToLower(text), forbidden) {
 			t.Fatalf("Knowledge alert rules contain high-cardinality label %q", forbidden)
 		}
@@ -423,7 +423,7 @@ func TestMonitorOwnsSchedulerAlertsAndRunbook(t *testing.T) {
 			t.Fatalf("Scheduler alert assets are missing %q", required)
 		}
 	}
-	for _, forbidden := range []string{"workspace_id", "user_id", "definition_key", "run_id", "lease_owner", "target_url"} {
+	for _, forbidden := range []string{"tenant_id", "user_id", "definition_key", "run_id", "lease_owner", "target_url"} {
 		if strings.Contains(strings.ToLower(text), forbidden) {
 			t.Fatalf("Scheduler alert rules contain high-cardinality label %q", forbidden)
 		}
@@ -461,7 +461,7 @@ func TestMonitorOwnsNotificationAlertsAndRunbook(t *testing.T) {
 			t.Fatalf("Notification alert assets are missing %q", required)
 		}
 	}
-	for _, forbidden := range []string{"workspace_id", "user_id", "recipient_id", "event_id", "delivery_id", "lease_owner", "provider_url"} {
+	for _, forbidden := range []string{"tenant_id", "user_id", "recipient_id", "event_id", "delivery_id", "lease_owner", "provider_url"} {
 		if strings.Contains(strings.ToLower(text), forbidden) {
 			t.Fatalf("Notification alert rules contain high-cardinality label %q", forbidden)
 		}
@@ -499,7 +499,7 @@ func TestMonitorOwnsDataExchangeAlertsAndRunbook(t *testing.T) {
 			t.Fatalf("Data Exchange alert assets are missing %q", required)
 		}
 	}
-	for _, forbidden := range []string{"workspace_id", "user_id", "actor_id", "job_id", "artifact_id", "object_key", "provider_key", "lease_owner"} {
+	for _, forbidden := range []string{"tenant_id", "user_id", "actor_id", "job_id", "artifact_id", "object_key", "provider_key", "lease_owner"} {
 		if strings.Contains(strings.ToLower(text), forbidden) {
 			t.Fatalf("Data Exchange alert rules contain high-cardinality label %q", forbidden)
 		}
@@ -537,7 +537,7 @@ func TestMonitorOwnsReportAlertsAndRunbook(t *testing.T) {
 			t.Fatalf("Report alert assets are missing %q", required)
 		}
 	}
-	for _, forbidden := range []string{"workspace_id", "user_id", "report_key", "snapshot_id", "job_id", "artifact_id", "object_key", "lease_owner"} {
+	for _, forbidden := range []string{"tenant_id", "user_id", "report_key", "snapshot_id", "job_id", "artifact_id", "object_key", "lease_owner"} {
 		if strings.Contains(strings.ToLower(text), forbidden) {
 			t.Fatalf("Report alert rules contain high-cardinality label %q", forbidden)
 		}
@@ -574,7 +574,7 @@ func TestMonitorOwnsAuditAlertsAndRunbook(t *testing.T) {
 			t.Fatalf("Audit alert assets are missing %q", required)
 		}
 	}
-	for _, forbidden := range []string{"workspace_id", "actor_id", "event_id", "record_id", "operation_id", "payload", "idempotency_key"} {
+	for _, forbidden := range []string{"tenant_id", "actor_id", "event_id", "record_id", "operation_id", "payload", "idempotency_key"} {
 		if strings.Contains(strings.ToLower(text), forbidden) {
 			t.Fatalf("Audit alert rules contain high-cardinality label %q", forbidden)
 		}
@@ -612,7 +612,7 @@ func TestMonitorOwnsLifecycleAlertsAndRunbook(t *testing.T) {
 			t.Fatalf("Lifecycle alert assets are missing %q", required)
 		}
 	}
-	for _, forbidden := range []string{"workspace_id", "user_id", "job_id", "policy_key", "resource_id", "lease_owner", "fencing_token", "hold_id"} {
+	for _, forbidden := range []string{"tenant_id", "user_id", "job_id", "policy_key", "resource_id", "lease_owner", "fencing_token", "hold_id"} {
 		if strings.Contains(strings.ToLower(text), forbidden) {
 			t.Fatalf("Lifecycle alert rules contain high-cardinality label %q", forbidden)
 		}
@@ -650,7 +650,7 @@ func TestMonitorOwnsMetadataAlertsAndRunbook(t *testing.T) {
 			t.Fatalf("Metadata alert assets are missing %q", required)
 		}
 	}
-	for _, forbidden := range []string{"workspace_id", "user_id", "resource_key", "source_id", "version_id", "schema_hash", "payload"} {
+	for _, forbidden := range []string{"tenant_id", "user_id", "resource_key", "source_id", "version_id", "schema_hash", "payload"} {
 		if strings.Contains(strings.ToLower(text), forbidden) {
 			t.Fatalf("Metadata alert rules contain high-cardinality label %q", forbidden)
 		}
@@ -689,7 +689,7 @@ func TestMonitorOwnsPlaneAlertsAndRunbook(t *testing.T) {
 			t.Fatalf("Plane alert assets are missing %q", required)
 		}
 	}
-	for _, forbidden := range []string{"workspace_id", "user_id", "project_id", "account_id", "access_token", "artifact_hash", "request_id"} {
+	for _, forbidden := range []string{"tenant_id", "user_id", "project_id", "account_id", "access_token", "artifact_hash", "request_id"} {
 		if strings.Contains(strings.ToLower(text), forbidden) {
 			t.Fatalf("Plane alert rules contain high-cardinality or secret label %q", forbidden)
 		}
@@ -727,7 +727,7 @@ func TestMonitorOwnsEmbeddedLibraryEvidenceWithoutFakeTargets(t *testing.T) {
 			t.Fatalf("Embedded library alert assets are missing %q", required)
 		}
 	}
-	for _, forbidden := range []string{"workspace_id", "user_id", "provider_key", "tool_key", "table_name", "query", "payload", "resource_id"} {
+	for _, forbidden := range []string{"tenant_id", "user_id", "provider_key", "tool_key", "table_name", "query", "payload", "resource_id"} {
 		if strings.Contains(ruleText, forbidden) {
 			t.Fatalf("Embedded library rules contain unbounded dimension %q", forbidden)
 		}
@@ -747,7 +747,7 @@ func TestMonitorOwnsEmbeddedLibraryEvidenceWithoutFakeTargets(t *testing.T) {
 			t.Fatalf("Embedded library dashboard is missing %q", required)
 		}
 	}
-	for _, forbidden := range []string{"workspace_id", "user_id", "provider_key", "tool_key", "table_name", "query="} {
+	for _, forbidden := range []string{"tenant_id", "user_id", "provider_key", "tool_key", "table_name", "query="} {
 		if strings.Contains(dashboardText, forbidden) {
 			t.Fatalf("Embedded library dashboard contains unbounded dimension %q", forbidden)
 		}
@@ -796,7 +796,7 @@ func TestMonitorOwnsDeliveryAlertsAndRunbook(t *testing.T) {
 			t.Fatalf("Delivery alert assets are missing %q", required)
 		}
 	}
-	for _, forbidden := range []string{"workspace_id", "product_id", "feature_id", "release_id", "attempt_id", "environment_ref", "model_sha256"} {
+	for _, forbidden := range []string{"tenant_id", "product_id", "feature_id", "release_id", "attempt_id", "environment_ref", "model_sha256"} {
 		if strings.Contains(strings.ToLower(text), forbidden) {
 			t.Fatalf("Delivery alert rules contain high-cardinality or sensitive label %q", forbidden)
 		}
@@ -833,7 +833,7 @@ func TestMonitorOwnsIMAlertsAndRunbookWithoutInventingAQueue(t *testing.T) {
 			t.Fatalf("IM alert assets are missing %q", required)
 		}
 	}
-	for _, forbidden := range []string{"workspace_id", "user_id", "thread_id", "message_id", "session_id", "send_queue", "provider_quota"} {
+	for _, forbidden := range []string{"tenant_id", "user_id", "thread_id", "message_id", "session_id", "send_queue", "provider_quota"} {
 		if strings.Contains(strings.ToLower(text), forbidden) {
 			t.Fatalf("IM alert rules contain a high-cardinality label or invented signal %q", forbidden)
 		}
@@ -871,7 +871,7 @@ func TestMonitorOwnsEvaluationAlertsWithoutAFakeAlwaysOnTarget(t *testing.T) {
 			t.Fatalf("Evaluation alert assets are missing %q", required)
 		}
 	}
-	for _, forbidden := range []string{"case_id", "agent_id", "run_id", "workspace_id", "prompt", "response_body"} {
+	for _, forbidden := range []string{"case_id", "agent_id", "run_id", "tenant_id", "prompt", "response_body"} {
 		if strings.Contains(strings.ToLower(text), forbidden) {
 			t.Fatalf("Evaluation rules contain a high-cardinality or payload label %q", forbidden)
 		}

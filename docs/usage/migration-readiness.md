@@ -37,7 +37,7 @@ A deployment is live but not ready: the owner reports target revision 18, curren
 
 ## Permissions and scope
 
-Migration telemetry is operational and may reveal schema identifiers or failure detail, so it requires operator permission. It must not expose credentials or cross-Workspace business data.
+Migration telemetry is operational and may reveal schema identifiers or failure detail, so it requires operator permission. It must not expose credentials or cross-tenant business data.
 
 ## Boundaries
 

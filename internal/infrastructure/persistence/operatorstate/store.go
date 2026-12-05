@@ -13,7 +13,7 @@ import (
 
 const schema = `
 CREATE TABLE IF NOT EXISTS _monitor_incidents (
-  workspace_id TEXT NOT NULL,
+  tenant_id TEXT NOT NULL,
   id TEXT NOT NULL,
   fingerprint TEXT NOT NULL,
   alert_name TEXT NOT NULL,
@@ -27,23 +27,23 @@ CREATE TABLE IF NOT EXISTS _monitor_incidents (
   acknowledgement_key TEXT,
   created_at_ns INTEGER NOT NULL,
   updated_at_ns INTEGER NOT NULL,
-  PRIMARY KEY (workspace_id, id),
-  UNIQUE (workspace_id, acknowledgement_key)
+  PRIMARY KEY (tenant_id, id),
+  UNIQUE (tenant_id, acknowledgement_key)
 );
 CREATE TABLE IF NOT EXISTS _monitor_incident_notes (
-  workspace_id TEXT NOT NULL,
+  tenant_id TEXT NOT NULL,
   id TEXT NOT NULL,
   incident_id TEXT NOT NULL,
   body TEXT NOT NULL,
   created_by TEXT NOT NULL,
   created_at_ns INTEGER NOT NULL,
   idempotency_key TEXT NOT NULL,
-  PRIMARY KEY (workspace_id, id),
-  UNIQUE (workspace_id, idempotency_key),
-  FOREIGN KEY (workspace_id, incident_id) REFERENCES _monitor_incidents(workspace_id, id) ON DELETE RESTRICT
+  PRIMARY KEY (tenant_id, id),
+  UNIQUE (tenant_id, idempotency_key),
+  FOREIGN KEY (tenant_id, incident_id) REFERENCES _monitor_incidents(tenant_id, id) ON DELETE RESTRICT
 );
 CREATE TABLE IF NOT EXISTS _monitor_maintenance_windows (
-  workspace_id TEXT NOT NULL,
+  tenant_id TEXT NOT NULL,
   id TEXT NOT NULL,
   owner TEXT NOT NULL,
   service TEXT NOT NULL,
@@ -59,12 +59,12 @@ CREATE TABLE IF NOT EXISTS _monitor_maintenance_windows (
   cancelled_by TEXT,
   cancelled_at_ns INTEGER,
   cancel_key TEXT,
-  PRIMARY KEY (workspace_id, id),
-  UNIQUE (workspace_id, create_key),
-  UNIQUE (workspace_id, cancel_key)
+  PRIMARY KEY (tenant_id, id),
+  UNIQUE (tenant_id, create_key),
+  UNIQUE (tenant_id, cancel_key)
 );
 CREATE TABLE IF NOT EXISTS _monitor_trace_feedback (
-  workspace_id TEXT NOT NULL,
+  tenant_id TEXT NOT NULL,
   id TEXT NOT NULL,
   trace_id TEXT NOT NULL,
   owner TEXT NOT NULL,
@@ -77,11 +77,11 @@ CREATE TABLE IF NOT EXISTS _monitor_trace_feedback (
   created_by TEXT NOT NULL,
   created_at_ns INTEGER NOT NULL,
   idempotency_key TEXT NOT NULL,
-  PRIMARY KEY (workspace_id, id),
-  UNIQUE (workspace_id, idempotency_key)
+  PRIMARY KEY (tenant_id, id),
+  UNIQUE (tenant_id, idempotency_key)
 );
 CREATE TABLE IF NOT EXISTS _monitor_evaluation_cases (
-  workspace_id TEXT NOT NULL,
+  tenant_id TEXT NOT NULL,
   id TEXT NOT NULL,
   trace_id TEXT NOT NULL,
   owner TEXT NOT NULL,
@@ -94,13 +94,13 @@ CREATE TABLE IF NOT EXISTS _monitor_evaluation_cases (
   created_by TEXT NOT NULL,
   created_at_ns INTEGER NOT NULL,
   idempotency_key TEXT NOT NULL,
-  PRIMARY KEY (workspace_id, id),
-  UNIQUE (workspace_id, idempotency_key)
+  PRIMARY KEY (tenant_id, id),
+  UNIQUE (tenant_id, idempotency_key)
 );
-CREATE INDEX IF NOT EXISTS _monitor_incidents_recent ON _monitor_incidents(workspace_id, updated_at_ns DESC);
-CREATE INDEX IF NOT EXISTS _monitor_maintenance_recent ON _monitor_maintenance_windows(workspace_id, created_at_ns DESC);
-CREATE INDEX IF NOT EXISTS _monitor_trace_feedback_recent ON _monitor_trace_feedback(workspace_id, created_at_ns DESC);
-CREATE INDEX IF NOT EXISTS _monitor_evaluation_cases_recent ON _monitor_evaluation_cases(workspace_id, created_at_ns DESC);
+CREATE INDEX IF NOT EXISTS _monitor_incidents_recent ON _monitor_incidents(tenant_id, updated_at_ns DESC);
+CREATE INDEX IF NOT EXISTS _monitor_maintenance_recent ON _monitor_maintenance_windows(tenant_id, created_at_ns DESC);
+CREATE INDEX IF NOT EXISTS _monitor_trace_feedback_recent ON _monitor_trace_feedback(tenant_id, created_at_ns DESC);
+CREATE INDEX IF NOT EXISTS _monitor_evaluation_cases_recent ON _monitor_evaluation_cases(tenant_id, created_at_ns DESC);
 `
 
 type Store struct{ db *sql.DB }
@@ -120,7 +120,7 @@ func (store *Store) Initialize(ctx context.Context) error {
 }
 
 func (store *Store) Incident(ctx context.Context, principal monitoring.OperatorPrincipal, id string) (monitoring.IncidentRecord, bool, error) {
-	return loadIncident(ctx, store.db, principal.WorkspaceID, id)
+	return loadIncident(ctx, store.db, principal.TenantID, id)
 }
 
 func (store *Store) Acknowledge(ctx context.Context, command monitoring.IncidentAcknowledgeCommand, now time.Time) (monitoring.IncidentRecord, error) {
@@ -129,7 +129,7 @@ func (store *Store) Acknowledge(ctx context.Context, command monitoring.Incident
 		return monitoring.IncidentRecord{}, err
 	}
 	defer tx.Rollback()
-	if existing, found, loadErr := loadIncidentByAcknowledgementKey(ctx, tx, command.Principal.WorkspaceID, command.IdempotencyKey); loadErr != nil {
+	if existing, found, loadErr := loadIncidentByAcknowledgementKey(ctx, tx, command.Principal.TenantID, command.IdempotencyKey); loadErr != nil {
 		return monitoring.IncidentRecord{}, loadErr
 	} else if found {
 		if !sameIdentity(existing.Identity, command.Identity) || existing.AcknowledgementNote != command.Note || existing.AcknowledgedBy != command.Principal.SubjectID {
@@ -138,7 +138,7 @@ func (store *Store) Acknowledge(ctx context.Context, command monitoring.Incident
 		return existing, tx.Commit()
 	}
 	id := command.Identity.ID()
-	existing, found, err := loadIncident(ctx, tx, command.Principal.WorkspaceID, id)
+	existing, found, err := loadIncident(ctx, tx, command.Principal.TenantID, id)
 	if err != nil {
 		return monitoring.IncidentRecord{}, err
 	}
@@ -150,17 +150,17 @@ func (store *Store) Acknowledge(ctx context.Context, command monitoring.Incident
 	}
 	if !found {
 		_, err = tx.ExecContext(ctx, `INSERT INTO _monitor_incidents
-      (workspace_id,id,fingerprint,alert_name,owner,service,started_at_ns,acknowledged,acknowledged_by,acknowledged_at_ns,acknowledgement_note,acknowledgement_key,created_at_ns,updated_at_ns)
-      VALUES(?,?,?,?,?,?,?,1,?,?,?,?,?,?)`, command.Principal.WorkspaceID, id, command.Identity.Fingerprint, command.Identity.AlertName, command.Identity.Owner, command.Identity.Service,
+      (tenant_id,id,fingerprint,alert_name,owner,service,started_at_ns,acknowledged,acknowledged_by,acknowledged_at_ns,acknowledgement_note,acknowledgement_key,created_at_ns,updated_at_ns)
+      VALUES(?,?,?,?,?,?,?,1,?,?,?,?,?,?)`, command.Principal.TenantID, id, command.Identity.Fingerprint, command.Identity.AlertName, command.Identity.Owner, command.Identity.Service,
 			command.Identity.StartedAt.UTC().UnixNano(), command.Principal.SubjectID, now.UnixNano(), command.Note, command.IdempotencyKey, now.UnixNano(), now.UnixNano())
 	} else {
-		_, err = tx.ExecContext(ctx, `UPDATE _monitor_incidents SET acknowledged=1,acknowledged_by=?,acknowledged_at_ns=?,acknowledgement_note=?,acknowledgement_key=?,updated_at_ns=? WHERE workspace_id=? AND id=? AND acknowledged=0`,
-			command.Principal.SubjectID, now.UnixNano(), command.Note, command.IdempotencyKey, now.UnixNano(), command.Principal.WorkspaceID, id)
+		_, err = tx.ExecContext(ctx, `UPDATE _monitor_incidents SET acknowledged=1,acknowledged_by=?,acknowledged_at_ns=?,acknowledgement_note=?,acknowledgement_key=?,updated_at_ns=? WHERE tenant_id=? AND id=? AND acknowledged=0`,
+			command.Principal.SubjectID, now.UnixNano(), command.Note, command.IdempotencyKey, now.UnixNano(), command.Principal.TenantID, id)
 	}
 	if err != nil {
 		return monitoring.IncidentRecord{}, classifyConstraint(err)
 	}
-	record, found, err := loadIncident(ctx, tx, command.Principal.WorkspaceID, id)
+	record, found, err := loadIncident(ctx, tx, command.Principal.TenantID, id)
 	if err != nil || !found {
 		return monitoring.IncidentRecord{}, errors.Join(err, monitoring.ErrOperatorStateNotFound)
 	}
@@ -174,13 +174,13 @@ func (store *Store) AddNote(ctx context.Context, command monitoring.IncidentNote
 	}
 	defer tx.Rollback()
 	var existingIncidentID, existingBody, existingBy string
-	err = tx.QueryRowContext(ctx, `SELECT incident_id,body,created_by FROM _monitor_incident_notes WHERE workspace_id=? AND idempotency_key=?`, command.Principal.WorkspaceID, command.IdempotencyKey).
+	err = tx.QueryRowContext(ctx, `SELECT incident_id,body,created_by FROM _monitor_incident_notes WHERE tenant_id=? AND idempotency_key=?`, command.Principal.TenantID, command.IdempotencyKey).
 		Scan(&existingIncidentID, &existingBody, &existingBy)
 	if err == nil {
 		if existingIncidentID != command.Identity.ID() || existingBody != command.Body || existingBy != command.Principal.SubjectID {
 			return monitoring.IncidentRecord{}, monitoring.ErrOperatorStateConflict
 		}
-		record, found, loadErr := loadIncident(ctx, tx, command.Principal.WorkspaceID, existingIncidentID)
+		record, found, loadErr := loadIncident(ctx, tx, command.Principal.TenantID, existingIncidentID)
 		if loadErr != nil || !found {
 			return monitoring.IncidentRecord{}, errors.Join(loadErr, monitoring.ErrOperatorStateNotFound)
 		}
@@ -190,28 +190,28 @@ func (store *Store) AddNote(ctx context.Context, command monitoring.IncidentNote
 		return monitoring.IncidentRecord{}, err
 	}
 	id := command.Identity.ID()
-	if existing, found, loadErr := loadIncident(ctx, tx, command.Principal.WorkspaceID, id); loadErr != nil {
+	if existing, found, loadErr := loadIncident(ctx, tx, command.Principal.TenantID, id); loadErr != nil {
 		return monitoring.IncidentRecord{}, loadErr
 	} else if found && !sameIdentity(existing.Identity, command.Identity) {
 		return monitoring.IncidentRecord{}, monitoring.ErrOperatorStateConflict
 	} else if !found {
 		_, err = tx.ExecContext(ctx, `INSERT INTO _monitor_incidents
-      (workspace_id,id,fingerprint,alert_name,owner,service,started_at_ns,created_at_ns,updated_at_ns)
-      VALUES(?,?,?,?,?,?,?,?,?)`, command.Principal.WorkspaceID, id, command.Identity.Fingerprint, command.Identity.AlertName, command.Identity.Owner, command.Identity.Service,
+      (tenant_id,id,fingerprint,alert_name,owner,service,started_at_ns,created_at_ns,updated_at_ns)
+      VALUES(?,?,?,?,?,?,?,?,?)`, command.Principal.TenantID, id, command.Identity.Fingerprint, command.Identity.AlertName, command.Identity.Owner, command.Identity.Service,
 			command.Identity.StartedAt.UTC().UnixNano(), now.UnixNano(), now.UnixNano())
 		if err != nil {
 			return monitoring.IncidentRecord{}, classifyConstraint(err)
 		}
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO _monitor_incident_notes(workspace_id,id,incident_id,body,created_by,created_at_ns,idempotency_key) VALUES(?,?,?,?,?,?,?)`,
-		command.Principal.WorkspaceID, noteID, id, command.Body, command.Principal.SubjectID, now.UnixNano(), command.IdempotencyKey)
+	_, err = tx.ExecContext(ctx, `INSERT INTO _monitor_incident_notes(tenant_id,id,incident_id,body,created_by,created_at_ns,idempotency_key) VALUES(?,?,?,?,?,?,?)`,
+		command.Principal.TenantID, noteID, id, command.Body, command.Principal.SubjectID, now.UnixNano(), command.IdempotencyKey)
 	if err != nil {
 		return monitoring.IncidentRecord{}, classifyConstraint(err)
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE _monitor_incidents SET updated_at_ns=? WHERE workspace_id=? AND id=?`, now.UnixNano(), command.Principal.WorkspaceID, id); err != nil {
+	if _, err = tx.ExecContext(ctx, `UPDATE _monitor_incidents SET updated_at_ns=? WHERE tenant_id=? AND id=?`, now.UnixNano(), command.Principal.TenantID, id); err != nil {
 		return monitoring.IncidentRecord{}, err
 	}
-	record, found, err := loadIncident(ctx, tx, command.Principal.WorkspaceID, id)
+	record, found, err := loadIncident(ctx, tx, command.Principal.TenantID, id)
 	if err != nil || !found {
 		return monitoring.IncidentRecord{}, errors.Join(err, monitoring.ErrOperatorStateNotFound)
 	}
@@ -224,7 +224,7 @@ func (store *Store) ReserveMaintenance(ctx context.Context, command monitoring.M
 		return monitoring.MaintenanceWindow{}, err
 	}
 	defer tx.Rollback()
-	existing, found, err := loadMaintenanceByCreateKey(ctx, tx, command.Principal.WorkspaceID, command.IdempotencyKey)
+	existing, found, err := loadMaintenanceByCreateKey(ctx, tx, command.Principal.TenantID, command.IdempotencyKey)
 	if err != nil {
 		return monitoring.MaintenanceWindow{}, err
 	}
@@ -235,13 +235,13 @@ func (store *Store) ReserveMaintenance(ctx context.Context, command monitoring.M
 		return existing, tx.Commit()
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO _monitor_maintenance_windows
-    (workspace_id,id,owner,service,alert_name,starts_at_ns,ends_at_ns,reason,reference,created_by,created_at_ns,create_key)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, command.Principal.WorkspaceID, id, command.Scope.Owner, command.Scope.Service, command.Scope.AlertName,
+    (tenant_id,id,owner,service,alert_name,starts_at_ns,ends_at_ns,reason,reference,created_by,created_at_ns,create_key)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, command.Principal.TenantID, id, command.Scope.Owner, command.Scope.Service, command.Scope.AlertName,
 		command.StartsAt.UTC().UnixNano(), command.EndsAt.UTC().UnixNano(), command.Reason, command.Reference, command.Principal.SubjectID, now.UnixNano(), command.IdempotencyKey)
 	if err != nil {
 		return monitoring.MaintenanceWindow{}, classifyConstraint(err)
 	}
-	window, found, err := loadMaintenance(ctx, tx, command.Principal.WorkspaceID, id)
+	window, found, err := loadMaintenance(ctx, tx, command.Principal.TenantID, id)
 	if err != nil || !found {
 		return monitoring.MaintenanceWindow{}, errors.Join(err, monitoring.ErrOperatorStateNotFound)
 	}
@@ -249,7 +249,7 @@ func (store *Store) ReserveMaintenance(ctx context.Context, command monitoring.M
 }
 
 func (store *Store) ActivateMaintenance(ctx context.Context, principal monitoring.OperatorPrincipal, id, silenceID string) (monitoring.MaintenanceWindow, error) {
-	result, err := store.db.ExecContext(ctx, `UPDATE _monitor_maintenance_windows SET silence_id=? WHERE workspace_id=? AND id=? AND (silence_id='' OR silence_id=?)`, silenceID, principal.WorkspaceID, id, silenceID)
+	result, err := store.db.ExecContext(ctx, `UPDATE _monitor_maintenance_windows SET silence_id=? WHERE tenant_id=? AND id=? AND (silence_id='' OR silence_id=?)`, silenceID, principal.TenantID, id, silenceID)
 	if err != nil {
 		return monitoring.MaintenanceWindow{}, err
 	}
@@ -257,7 +257,7 @@ func (store *Store) ActivateMaintenance(ctx context.Context, principal monitorin
 	if rows == 0 {
 		return monitoring.MaintenanceWindow{}, monitoring.ErrOperatorStateConflict
 	}
-	window, found, err := loadMaintenance(ctx, store.db, principal.WorkspaceID, id)
+	window, found, err := loadMaintenance(ctx, store.db, principal.TenantID, id)
 	if err != nil || !found {
 		return monitoring.MaintenanceWindow{}, errors.Join(err, monitoring.ErrOperatorStateNotFound)
 	}
@@ -265,7 +265,7 @@ func (store *Store) ActivateMaintenance(ctx context.Context, principal monitorin
 }
 
 func (store *Store) Maintenance(ctx context.Context, principal monitoring.OperatorPrincipal, id string) (monitoring.MaintenanceWindow, bool, error) {
-	return loadMaintenance(ctx, store.db, principal.WorkspaceID, id)
+	return loadMaintenance(ctx, store.db, principal.TenantID, id)
 }
 
 func (store *Store) CancelMaintenance(ctx context.Context, command monitoring.MaintenanceCancelCommand, now time.Time) (monitoring.MaintenanceWindow, error) {
@@ -274,7 +274,7 @@ func (store *Store) CancelMaintenance(ctx context.Context, command monitoring.Ma
 		return monitoring.MaintenanceWindow{}, err
 	}
 	defer tx.Rollback()
-	window, found, err := loadMaintenance(ctx, tx, command.Principal.WorkspaceID, command.ID)
+	window, found, err := loadMaintenance(ctx, tx, command.Principal.TenantID, command.ID)
 	if err != nil {
 		return monitoring.MaintenanceWindow{}, err
 	}
@@ -283,7 +283,7 @@ func (store *Store) CancelMaintenance(ctx context.Context, command monitoring.Ma
 	}
 	if !window.CancelledAt.IsZero() {
 		var key, by string
-		if err = tx.QueryRowContext(ctx, `SELECT cancel_key,cancelled_by FROM _monitor_maintenance_windows WHERE workspace_id=? AND id=?`, command.Principal.WorkspaceID, command.ID).Scan(&key, &by); err != nil {
+		if err = tx.QueryRowContext(ctx, `SELECT cancel_key,cancelled_by FROM _monitor_maintenance_windows WHERE tenant_id=? AND id=?`, command.Principal.TenantID, command.ID).Scan(&key, &by); err != nil {
 			return monitoring.MaintenanceWindow{}, err
 		}
 		if key != command.IdempotencyKey || by != command.Principal.SubjectID {
@@ -291,12 +291,12 @@ func (store *Store) CancelMaintenance(ctx context.Context, command monitoring.Ma
 		}
 		return window, tx.Commit()
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE _monitor_maintenance_windows SET cancelled_by=?,cancelled_at_ns=?,cancel_key=? WHERE workspace_id=? AND id=? AND cancelled_at_ns IS NULL`,
-		command.Principal.SubjectID, now.UnixNano(), command.IdempotencyKey, command.Principal.WorkspaceID, command.ID)
+	_, err = tx.ExecContext(ctx, `UPDATE _monitor_maintenance_windows SET cancelled_by=?,cancelled_at_ns=?,cancel_key=? WHERE tenant_id=? AND id=? AND cancelled_at_ns IS NULL`,
+		command.Principal.SubjectID, now.UnixNano(), command.IdempotencyKey, command.Principal.TenantID, command.ID)
 	if err != nil {
 		return monitoring.MaintenanceWindow{}, classifyConstraint(err)
 	}
-	window, found, err = loadMaintenance(ctx, tx, command.Principal.WorkspaceID, command.ID)
+	window, found, err = loadMaintenance(ctx, tx, command.Principal.TenantID, command.ID)
 	if err != nil || !found {
 		return monitoring.MaintenanceWindow{}, errors.Join(err, monitoring.ErrOperatorStateNotFound)
 	}
@@ -304,7 +304,7 @@ func (store *Store) CancelMaintenance(ctx context.Context, command monitoring.Ma
 }
 
 func (store *Store) Snapshot(ctx context.Context, principal monitoring.OperatorPrincipal, limit int) ([]monitoring.IncidentRecord, []monitoring.MaintenanceWindow, error) {
-	incidentRows, err := store.db.QueryContext(ctx, `SELECT id FROM _monitor_incidents WHERE workspace_id=? ORDER BY updated_at_ns DESC LIMIT ?`, principal.WorkspaceID, limit)
+	incidentRows, err := store.db.QueryContext(ctx, `SELECT id FROM _monitor_incidents WHERE tenant_id=? ORDER BY updated_at_ns DESC LIMIT ?`, principal.TenantID, limit)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -323,13 +323,13 @@ func (store *Store) Snapshot(ctx context.Context, principal monitoring.OperatorP
 	}
 	incidents := make([]monitoring.IncidentRecord, 0, len(incidentIDs))
 	for _, id := range incidentIDs {
-		record, found, loadErr := loadIncident(ctx, store.db, principal.WorkspaceID, id)
+		record, found, loadErr := loadIncident(ctx, store.db, principal.TenantID, id)
 		if loadErr != nil || !found {
 			return nil, nil, errors.Join(loadErr, monitoring.ErrOperatorStateNotFound)
 		}
 		incidents = append(incidents, record)
 	}
-	maintenanceRows, err := store.db.QueryContext(ctx, `SELECT id FROM _monitor_maintenance_windows WHERE workspace_id=? ORDER BY created_at_ns DESC LIMIT ?`, principal.WorkspaceID, limit)
+	maintenanceRows, err := store.db.QueryContext(ctx, `SELECT id FROM _monitor_maintenance_windows WHERE tenant_id=? ORDER BY created_at_ns DESC LIMIT ?`, principal.TenantID, limit)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -351,7 +351,7 @@ func (store *Store) Snapshot(ctx context.Context, principal monitoring.OperatorP
 	}
 	windows := make([]monitoring.MaintenanceWindow, 0, len(maintenanceIDs))
 	for _, id := range maintenanceIDs {
-		window, found, loadErr := loadMaintenance(ctx, store.db, principal.WorkspaceID, id)
+		window, found, loadErr := loadMaintenance(ctx, store.db, principal.TenantID, id)
 		if loadErr != nil || !found {
 			return nil, nil, errors.Join(loadErr, monitoring.ErrOperatorStateNotFound)
 		}
@@ -365,12 +365,12 @@ type queryer interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
-func loadIncident(ctx context.Context, db queryer, workspaceID, id string) (monitoring.IncidentRecord, bool, error) {
+func loadIncident(ctx context.Context, db queryer, tenantID, id string) (monitoring.IncidentRecord, bool, error) {
 	var record monitoring.IncidentRecord
 	var fingerprint, alertName, owner, service, acknowledgedBy, note string
 	var startedNS, acknowledgedAtNS, createdNS, updatedNS sql.NullInt64
 	var acknowledged bool
-	err := db.QueryRowContext(ctx, `SELECT fingerprint,alert_name,owner,service,started_at_ns,acknowledged,COALESCE(acknowledged_by,''),acknowledged_at_ns,acknowledgement_note,created_at_ns,updated_at_ns FROM _monitor_incidents WHERE workspace_id=? AND id=?`, workspaceID, id).
+	err := db.QueryRowContext(ctx, `SELECT fingerprint,alert_name,owner,service,started_at_ns,acknowledged,COALESCE(acknowledged_by,''),acknowledged_at_ns,acknowledgement_note,created_at_ns,updated_at_ns FROM _monitor_incidents WHERE tenant_id=? AND id=?`, tenantID, id).
 		Scan(&fingerprint, &alertName, &owner, &service, &startedNS, &acknowledged, &acknowledgedBy, &acknowledgedAtNS, &note, &createdNS, &updatedNS)
 	if errors.Is(err, sql.ErrNoRows) {
 		return monitoring.IncidentRecord{}, false, nil
@@ -380,7 +380,7 @@ func loadIncident(ctx context.Context, db queryer, workspaceID, id string) (moni
 	}
 	record = monitoring.IncidentRecord{ID: id, Identity: monitoring.IncidentIdentity{Fingerprint: fingerprint, AlertName: alertName, Owner: owner, Service: service, StartedAt: fromNS(startedNS)},
 		Acknowledged: acknowledged, AcknowledgedBy: acknowledgedBy, AcknowledgedAt: fromNS(acknowledgedAtNS), AcknowledgementNote: note, CreatedAt: fromNS(createdNS), UpdatedAt: fromNS(updatedNS), Notes: []monitoring.IncidentNote{}}
-	rows, err := db.QueryContext(ctx, `SELECT id,body,created_by,created_at_ns FROM _monitor_incident_notes WHERE workspace_id=? AND incident_id=? ORDER BY created_at_ns,id`, workspaceID, id)
+	rows, err := db.QueryContext(ctx, `SELECT id,body,created_by,created_at_ns FROM _monitor_incident_notes WHERE tenant_id=? AND incident_id=? ORDER BY created_at_ns,id`, tenantID, id)
 	if err != nil {
 		return monitoring.IncidentRecord{}, false, err
 	}
@@ -397,22 +397,22 @@ func loadIncident(ctx context.Context, db queryer, workspaceID, id string) (moni
 	return record, true, rows.Err()
 }
 
-func loadIncidentByAcknowledgementKey(ctx context.Context, db queryer, workspaceID, key string) (monitoring.IncidentRecord, bool, error) {
+func loadIncidentByAcknowledgementKey(ctx context.Context, db queryer, tenantID, key string) (monitoring.IncidentRecord, bool, error) {
 	var id string
-	err := db.QueryRowContext(ctx, `SELECT id FROM _monitor_incidents WHERE workspace_id=? AND acknowledgement_key=?`, workspaceID, key).Scan(&id)
+	err := db.QueryRowContext(ctx, `SELECT id FROM _monitor_incidents WHERE tenant_id=? AND acknowledgement_key=?`, tenantID, key).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return monitoring.IncidentRecord{}, false, nil
 	}
 	if err != nil {
 		return monitoring.IncidentRecord{}, false, err
 	}
-	return loadIncident(ctx, db, workspaceID, id)
+	return loadIncident(ctx, db, tenantID, id)
 }
 
-func loadMaintenance(ctx context.Context, db queryer, workspaceID, id string) (monitoring.MaintenanceWindow, bool, error) {
+func loadMaintenance(ctx context.Context, db queryer, tenantID, id string) (monitoring.MaintenanceWindow, bool, error) {
 	var window monitoring.MaintenanceWindow
 	var starts, ends, created, cancelled sql.NullInt64
-	err := db.QueryRowContext(ctx, `SELECT owner,service,alert_name,starts_at_ns,ends_at_ns,reason,reference,silence_id,created_by,created_at_ns,COALESCE(cancelled_by,''),cancelled_at_ns FROM _monitor_maintenance_windows WHERE workspace_id=? AND id=?`, workspaceID, id).
+	err := db.QueryRowContext(ctx, `SELECT owner,service,alert_name,starts_at_ns,ends_at_ns,reason,reference,silence_id,created_by,created_at_ns,COALESCE(cancelled_by,''),cancelled_at_ns FROM _monitor_maintenance_windows WHERE tenant_id=? AND id=?`, tenantID, id).
 		Scan(&window.Scope.Owner, &window.Scope.Service, &window.Scope.AlertName, &starts, &ends, &window.Reason, &window.Reference, &window.SilenceID, &window.CreatedBy, &created, &window.CancelledBy, &cancelled)
 	if errors.Is(err, sql.ErrNoRows) {
 		return monitoring.MaintenanceWindow{}, false, nil
@@ -425,16 +425,16 @@ func loadMaintenance(ctx context.Context, db queryer, workspaceID, id string) (m
 	return window, true, nil
 }
 
-func loadMaintenanceByCreateKey(ctx context.Context, db queryer, workspaceID, key string) (monitoring.MaintenanceWindow, bool, error) {
+func loadMaintenanceByCreateKey(ctx context.Context, db queryer, tenantID, key string) (monitoring.MaintenanceWindow, bool, error) {
 	var id string
-	err := db.QueryRowContext(ctx, `SELECT id FROM _monitor_maintenance_windows WHERE workspace_id=? AND create_key=?`, workspaceID, key).Scan(&id)
+	err := db.QueryRowContext(ctx, `SELECT id FROM _monitor_maintenance_windows WHERE tenant_id=? AND create_key=?`, tenantID, key).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return monitoring.MaintenanceWindow{}, false, nil
 	}
 	if err != nil {
 		return monitoring.MaintenanceWindow{}, false, err
 	}
-	return loadMaintenance(ctx, db, workspaceID, id)
+	return loadMaintenance(ctx, db, tenantID, id)
 }
 
 func fromNS(value sql.NullInt64) time.Time {

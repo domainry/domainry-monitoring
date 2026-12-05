@@ -38,7 +38,7 @@ func TestTraceCurationUsesAuthoritativeTraceMetadataAndDoesNotZeroFillQualityDay
 	if err != nil {
 		t.Fatal(err)
 	}
-	principal := OperatorPrincipal{WorkspaceID: "workspace-a", SubjectID: "operator-a"}
+	principal := OperatorPrincipal{TenantID: "tenant-a", SubjectID: "operator-a"}
 	feedback, err := service.AddFeedback(t.Context(), TraceFeedbackCommand{TraceID: traceID, Rating: "positive", Note: "good", Principal: principal, IdempotencyKey: "feedback-1"})
 	if err != nil {
 		t.Fatal(err)
@@ -66,7 +66,7 @@ func TestEvaluationCaseRejectsSuccessfulTrace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = service.CreateEvaluationCase(t.Context(), EvaluationCaseCommand{TraceID: traceID, Reason: "should fail", Principal: OperatorPrincipal{WorkspaceID: "workspace-a", SubjectID: "operator-a"}, IdempotencyKey: "case-1"})
+	_, err = service.CreateEvaluationCase(t.Context(), EvaluationCaseCommand{TraceID: traceID, Reason: "should fail", Principal: OperatorPrincipal{TenantID: "tenant-a", SubjectID: "operator-a"}, IdempotencyKey: "case-1"})
 	if OperatorStateErrorCodeOf(err) != OperatorStateConflict {
 		t.Fatalf("err=%v", err)
 	}

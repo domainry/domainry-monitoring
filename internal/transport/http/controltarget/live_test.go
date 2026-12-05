@@ -24,8 +24,8 @@ func TestLiveRecoveryControlClosedLoop(t *testing.T) {
 	runtimeOrigin := strings.TrimSpace(os.Getenv("DOMAINRY_LIVE_CONTROL_ORIGIN"))
 	alertmanagerOrigin := strings.TrimSpace(os.Getenv("DOMAINRY_LIVE_ALERTMANAGER_ORIGIN"))
 	accessToken := strings.TrimSpace(os.Getenv("DOMAINRY_LIVE_CONTROL_ACCESS_TOKEN"))
-	workspaceID := strings.TrimSpace(os.Getenv("DOMAINRY_LIVE_CONTROL_WORKSPACE_ID"))
-	if runtimeOrigin == "" || alertmanagerOrigin == "" || accessToken == "" || workspaceID == "" {
+	tenantID := strings.TrimSpace(os.Getenv("DOMAINRY_LIVE_CONTROL_TENANT_ID"))
+	if runtimeOrigin == "" || alertmanagerOrigin == "" || accessToken == "" || tenantID == "" {
 		t.Skip("live recovery control environment is not configured")
 	}
 
@@ -58,7 +58,7 @@ func TestLiveRecoveryControlClosedLoop(t *testing.T) {
 	command := monitoringapplication.RecoveryControlCommand{
 		Request: request,
 		Credential: monitoringapplication.ControlCredential{
-			Authorization: "Bearer " + accessToken, WorkspaceID: workspaceID,
+			Authorization: "Bearer " + accessToken, TenantID: tenantID,
 		},
 		IdempotencyKey: fmt.Sprintf("monitor-live-%d", now.UnixNano()), AlertFingerprint: active.Fingerprint,
 	}

@@ -71,7 +71,7 @@ type productControlTarget struct {
 
 func (target *productControlTarget) Execute(_ context.Context, request monitoringcontract.ControlRequest, credential monitoring.ControlCredential, key string) (monitoringcontract.ControlReceipt, error) {
 	target.calls++
-	if credential.Authorization != "Bearer user-session" || credential.WorkspaceID != "workspace-1" || key != "control-1" {
+	if credential.Authorization != "Bearer user-session" || credential.TenantID != "tenant-1" || key != "control-1" {
 		return monitoringcontract.ControlReceipt{}, errors.New("unexpected forwarded control identity")
 	}
 	return monitoringcontract.ControlReceipt{
@@ -255,7 +255,7 @@ func TestProductControlRequiresIdentityAndReturnsCombinedRecoveryEvidence(t *tes
 	payload := []byte(`{"resource_type":"report","resource_id":"sales","reason":"Recover snapshot","alert_fingerprint":"0123456789abcdef"}`)
 	request := httptest.NewRequest(http.MethodPost, "/api/monitoring/v2/controls/report/report.retry", bytes.NewReader(payload))
 	request.Header.Set("Authorization", "Bearer user-session")
-	request.Header.Set("X-Workspace-ID", "workspace-1")
+	request.Header.Set("X-Tenant-ID", "tenant-1")
 	request.Header.Set("Idempotency-Key", "control-1")
 	response := httptest.NewRecorder()
 	handler.Routes().ServeHTTP(response, request)
@@ -272,7 +272,7 @@ func TestProductControlRequiresIdentityAndReturnsCombinedRecoveryEvidence(t *tes
 	}
 	request = httptest.NewRequest(http.MethodPost, "/api/monitoring/v2/controls/report/report.retry", bytes.NewReader(payload))
 	request.Header.Set("Authorization", "Bearer user-session")
-	request.Header.Set("X-Workspace-ID", "workspace-1")
+	request.Header.Set("X-Tenant-ID", "tenant-1")
 	request.Header.Set("Idempotency-Key", "control-2")
 	response = httptest.NewRecorder()
 	denied.Routes().ServeHTTP(response, request)
@@ -303,7 +303,7 @@ func testProductGuard(permissions map[string]bool) ProductGuard {
 				http.Error(response, "forbidden", http.StatusForbidden)
 				return
 			}
-			identity := identitysdk.RequestIdentity{Principal: identitysdk.Principal{Known: true, WorkspaceID: "workspace-1", UserID: "user-1"}, AccessToken: "user-session"}
+			identity := identitysdk.RequestIdentity{Principal: identitysdk.Principal{Known: true, TenantID: "tenant-1", UserID: "user-1"}, AccessToken: "user-session"}
 			next.ServeHTTP(response, request.WithContext(identitysdk.WithRequestIdentity(request.Context(), identity)))
 		})
 	}

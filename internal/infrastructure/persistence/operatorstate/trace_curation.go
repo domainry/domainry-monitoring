@@ -15,7 +15,7 @@ func (store *Store) AddTraceFeedback(ctx context.Context, command monitoring.Tra
 		return monitoring.TraceFeedback{}, err
 	}
 	defer tx.Rollback()
-	if existing, found, loadErr := loadTraceFeedbackByKey(ctx, tx, command.Principal.WorkspaceID, key); loadErr != nil {
+	if existing, found, loadErr := loadTraceFeedbackByKey(ctx, tx, command.Principal.TenantID, key); loadErr != nil {
 		return monitoring.TraceFeedback{}, loadErr
 	} else if found {
 		if existing.Trace.TraceID != record.Trace.TraceID || existing.Rating != record.Rating || existing.Note != record.Note || existing.CreatedBy != record.CreatedBy {
@@ -24,8 +24,8 @@ func (store *Store) AddTraceFeedback(ctx context.Context, command monitoring.Tra
 		return existing, tx.Commit()
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO _monitor_trace_feedback
-      (workspace_id,id,trace_id,owner,owner_execution_id,thread_id,trace_status,trace_started_at_ns,rating,note,created_by,created_at_ns,idempotency_key)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, command.Principal.WorkspaceID, record.ID, record.Trace.TraceID, record.Trace.Owner, record.Trace.OwnerExecutionID,
+      (tenant_id,id,trace_id,owner,owner_execution_id,thread_id,trace_status,trace_started_at_ns,rating,note,created_by,created_at_ns,idempotency_key)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, command.Principal.TenantID, record.ID, record.Trace.TraceID, record.Trace.Owner, record.Trace.OwnerExecutionID,
 		record.Trace.ThreadID, record.Trace.Status, record.Trace.StartedAt.UnixNano(), record.Rating, record.Note, record.CreatedBy, record.CreatedAt.UnixNano(), key)
 	if err != nil {
 		return monitoring.TraceFeedback{}, classifyConstraint(err)
@@ -42,7 +42,7 @@ func (store *Store) AddEvaluationCase(ctx context.Context, command monitoring.Ev
 		return monitoring.EvaluationCase{}, err
 	}
 	defer tx.Rollback()
-	if existing, found, loadErr := loadEvaluationCaseByKey(ctx, tx, command.Principal.WorkspaceID, key); loadErr != nil {
+	if existing, found, loadErr := loadEvaluationCaseByKey(ctx, tx, command.Principal.TenantID, key); loadErr != nil {
 		return monitoring.EvaluationCase{}, loadErr
 	} else if found {
 		if existing.Trace.TraceID != record.Trace.TraceID || existing.Reason != record.Reason || existing.CreatedBy != record.CreatedBy {
@@ -51,8 +51,8 @@ func (store *Store) AddEvaluationCase(ctx context.Context, command monitoring.Ev
 		return existing, tx.Commit()
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO _monitor_evaluation_cases
-      (workspace_id,id,trace_id,owner,owner_execution_id,thread_id,trace_status,trace_started_at_ns,status,reason,created_by,created_at_ns,idempotency_key)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, command.Principal.WorkspaceID, record.ID, record.Trace.TraceID, record.Trace.Owner, record.Trace.OwnerExecutionID,
+      (tenant_id,id,trace_id,owner,owner_execution_id,thread_id,trace_status,trace_started_at_ns,status,reason,created_by,created_at_ns,idempotency_key)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, command.Principal.TenantID, record.ID, record.Trace.TraceID, record.Trace.Owner, record.Trace.OwnerExecutionID,
 		record.Trace.ThreadID, record.Trace.Status, record.Trace.StartedAt.UnixNano(), record.Status, record.Reason, record.CreatedBy, record.CreatedAt.UnixNano(), key)
 	if err != nil {
 		return monitoring.EvaluationCase{}, classifyConstraint(err)
@@ -64,7 +64,7 @@ func (store *Store) AddEvaluationCase(ctx context.Context, command monitoring.Ev
 }
 
 func (store *Store) TraceCurationSnapshot(ctx context.Context, principal monitoring.OperatorPrincipal, limit int) ([]monitoring.TraceFeedback, []monitoring.EvaluationCase, error) {
-	feedbackRows, err := store.db.QueryContext(ctx, `SELECT id,trace_id,owner,owner_execution_id,thread_id,trace_status,trace_started_at_ns,rating,note,created_by,created_at_ns FROM _monitor_trace_feedback WHERE workspace_id=? ORDER BY created_at_ns DESC,id DESC LIMIT ?`, principal.WorkspaceID, limit)
+	feedbackRows, err := store.db.QueryContext(ctx, `SELECT id,trace_id,owner,owner_execution_id,thread_id,trace_status,trace_started_at_ns,rating,note,created_by,created_at_ns FROM _monitor_trace_feedback WHERE tenant_id=? ORDER BY created_at_ns DESC,id DESC LIMIT ?`, principal.TenantID, limit)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -82,7 +82,7 @@ func (store *Store) TraceCurationSnapshot(ctx context.Context, principal monitor
 		return nil, nil, err
 	}
 	feedbackRows.Close()
-	caseRows, err := store.db.QueryContext(ctx, `SELECT id,trace_id,owner,owner_execution_id,thread_id,trace_status,trace_started_at_ns,status,reason,created_by,created_at_ns FROM _monitor_evaluation_cases WHERE workspace_id=? ORDER BY created_at_ns DESC,id DESC LIMIT ?`, principal.WorkspaceID, limit)
+	caseRows, err := store.db.QueryContext(ctx, `SELECT id,trace_id,owner,owner_execution_id,thread_id,trace_status,trace_started_at_ns,status,reason,created_by,created_at_ns FROM _monitor_evaluation_cases WHERE tenant_id=? ORDER BY created_at_ns DESC,id DESC LIMIT ?`, principal.TenantID, limit)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -98,8 +98,8 @@ func (store *Store) TraceCurationSnapshot(ctx context.Context, principal monitor
 	return feedback, cases, caseRows.Err()
 }
 
-func loadTraceFeedbackByKey(ctx context.Context, db queryer, workspaceID, key string) (monitoring.TraceFeedback, bool, error) {
-	row := db.QueryRowContext(ctx, `SELECT id,trace_id,owner,owner_execution_id,thread_id,trace_status,trace_started_at_ns,rating,note,created_by,created_at_ns FROM _monitor_trace_feedback WHERE workspace_id=? AND idempotency_key=?`, workspaceID, key)
+func loadTraceFeedbackByKey(ctx context.Context, db queryer, tenantID, key string) (monitoring.TraceFeedback, bool, error) {
+	row := db.QueryRowContext(ctx, `SELECT id,trace_id,owner,owner_execution_id,thread_id,trace_status,trace_started_at_ns,rating,note,created_by,created_at_ns FROM _monitor_trace_feedback WHERE tenant_id=? AND idempotency_key=?`, tenantID, key)
 	item, err := scanTraceFeedback(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return monitoring.TraceFeedback{}, false, nil
@@ -107,8 +107,8 @@ func loadTraceFeedbackByKey(ctx context.Context, db queryer, workspaceID, key st
 	return item, err == nil, err
 }
 
-func loadEvaluationCaseByKey(ctx context.Context, db queryer, workspaceID, key string) (monitoring.EvaluationCase, bool, error) {
-	row := db.QueryRowContext(ctx, `SELECT id,trace_id,owner,owner_execution_id,thread_id,trace_status,trace_started_at_ns,status,reason,created_by,created_at_ns FROM _monitor_evaluation_cases WHERE workspace_id=? AND idempotency_key=?`, workspaceID, key)
+func loadEvaluationCaseByKey(ctx context.Context, db queryer, tenantID, key string) (monitoring.EvaluationCase, bool, error) {
+	row := db.QueryRowContext(ctx, `SELECT id,trace_id,owner,owner_execution_id,thread_id,trace_status,trace_started_at_ns,status,reason,created_by,created_at_ns FROM _monitor_evaluation_cases WHERE tenant_id=? AND idempotency_key=?`, tenantID, key)
 	item, err := scanEvaluationCase(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return monitoring.EvaluationCase{}, false, nil

@@ -6,24 +6,24 @@ evaluation_interval: 1m
 tests:
   - interval: 1m
     input_series:
-      - series: 'domainry_owner_capacity_utilization_ratio{owner="agent",key="workspace_queue",instance="runtime:8083",job="domainry-targets"}'
+      - series: 'domainry_owner_capacity_utilization_ratio{owner="agent",key="tenant_queue",instance="runtime:8083",job="domainry-targets"}'
         values: '0.96x10'
     alert_rule_test:
       - eval_time: 3m
-        alertname: DomainryAgentWorkspaceQueueCritical
+        alertname: DomainryAgentTenantQueueCritical
         exp_alerts:
           - exp_labels:
-              alertname: DomainryAgentWorkspaceQueueCritical
+              alertname: DomainryAgentTenantQueueCritical
               instance: runtime:8083
               job: domainry-targets
-              key: workspace_queue
+              key: tenant_queue
               owner: agent
               severity: critical
             exp_annotations:
-              summary: Agent workspace queue is nearly full
-              description: The hottest workspace has less than 5% queue headroom and new conversations may be rejected.
-              runbook_url: docs/runbooks/agent-capacity.md#workspace-admission
-              dashboard_url: /monitor/capacity?owner=agent&key=workspace_queue
+              summary: Agent tenant queue is nearly full
+              description: The hottest tenant has less than 5% queue headroom and new conversations may be rejected.
+              runbook_url: docs/runbooks/agent-capacity.md#tenant-admission
+              dashboard_url: /monitor/capacity?owner=agent&key=tenant_queue
 
   - interval: 1m
     input_series:

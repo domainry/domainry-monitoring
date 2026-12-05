@@ -96,7 +96,7 @@ func (s *adapter) traceDetail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	detail, err := s.binding.ResolveTraceDetail(r.Context(), request, monitoringcontract.TraceDetailPrincipal{
-		WorkspaceID: principal.WorkspaceID, SubjectID: principal.UserID, RoleKey: principal.RoleKey,
+		TenantID: principal.TenantID, SubjectID: principal.UserID, RoleKey: principal.RoleKey,
 		AuthorizationRevision: principal.AuthorizationRevision, RequestID: requestcontext.RequestIDOrNew(r.Context()),
 	})
 	if err != nil {
@@ -166,7 +166,7 @@ func (s *adapter) executeControl(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	receipt, err := s.binding.ExecuteControl(r.Context(), request, monitoringcontract.ControlPrincipal{
-		WorkspaceID: principal.WorkspaceID, SubjectID: principal.UserID, RoleKey: principal.RoleKey,
+		TenantID: principal.TenantID, SubjectID: principal.UserID, RoleKey: principal.RoleKey,
 		AuthorizationRevision: principal.AuthorizationRevision, RequestID: requestcontext.RequestIDOrNew(r.Context()),
 	}, idempotencyKey)
 	if err != nil {

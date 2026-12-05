@@ -72,8 +72,8 @@ Recovery execution is disabled unless `MONITOR_CONTROL_ORIGIN` and
 `MONITOR_CONTROL_VERIFICATION_KEY_FILE` are configured together. The origin is
 the authenticated Runtime monitoring/ops origin; the key file must contain a private
 32..4096 byte HMAC key mounted as a secret. Monitor forwards only the
-Identity-verified caller credential, workspace and idempotency key to Runtime.
-It never trusts a browser-supplied workspace header. Runtime/Owner keep
+Identity-verified caller credential, tenant and idempotency key to Runtime.
+It never trusts a browser-supplied tenant header. Runtime/Owner keep
 authority over mutation, data scope, Audit, resource state and queue state;
 Monitor binds the first request to an exact active Alertmanager fingerprint and
 uses a signed 24-hour proof to verify that the same alert later disappears.
@@ -81,7 +81,7 @@ Missing Alertmanager evidence remains `pending/unknown` and is never reported
 as resolved.
 
 Authenticated startup also requires one absolute `MONITOR_DATABASE_PATH`.
-Monitor uses that single SQLite file only for workspace-scoped incident
+Monitor uses that single SQLite file only for tenant-scoped incident
 acknowledgements, append-only operator notes, maintenance windows, and their
 idempotency receipts. It does not copy Prometheus samples, Tempo spans, Loki
 entries, Alertmanager alert state, or Owner business state. Alert management

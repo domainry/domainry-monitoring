@@ -16,7 +16,7 @@
 ## Telemetry cardinality drop
 
 1. Inspect `domainry_runtime_telemetry_dropped_series_total` by bounded signal.
-2. Remove newly introduced workspace, user, record, raw path, URL, request, or payload labels.
+2. Remove newly introduced tenant, user, record, raw path, URL, request, or payload labels.
 3. Do not hide an unbounded label by only increasing the budget; verify series count stabilizes and drops stop.
 
 ## Database pool saturation

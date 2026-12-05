@@ -24,17 +24,17 @@ var alertFingerprintPattern = regexp.MustCompile(`^[a-f0-9]{16,64}$`)
 
 type ControlCredential struct {
 	Authorization string
-	WorkspaceID   string
+	TenantID      string
 }
 
 func (credential ControlCredential) validate() error {
 	authorization := strings.TrimSpace(credential.Authorization)
-	workspaceID := strings.TrimSpace(credential.WorkspaceID)
+	tenantID := strings.TrimSpace(credential.TenantID)
 	if len(authorization) < len("Bearer x") || len(authorization) > 8192 || !strings.HasPrefix(authorization, "Bearer ") || strings.IndexFunc(authorization, unicode.IsControl) >= 0 {
 		return errors.New("Monitoring control authorization is invalid")
 	}
-	if workspaceID == "" || len(workspaceID) > 256 || strings.TrimSpace(workspaceID) != workspaceID || strings.IndexFunc(workspaceID, unicode.IsControl) >= 0 {
-		return errors.New("Monitoring control workspace is invalid")
+	if tenantID == "" || len(tenantID) > 256 || strings.TrimSpace(tenantID) != tenantID || strings.IndexFunc(tenantID, unicode.IsControl) >= 0 {
+		return errors.New("Monitoring control tenant is invalid")
 	}
 	return nil
 }
@@ -192,7 +192,7 @@ func (service *ControlService) Execute(ctx context.Context, command RecoveryCont
 		evidence.OperationID = receipt.OperationID
 		evidence.RequestDigest = digestJSON(command.Request)
 		evidence.IdempotencyDigest = digestText(command.IdempotencyKey)
-		evidence.WorkspaceDigest = digestText(command.Credential.WorkspaceID)
+		evidence.TenantDigest = digestText(command.Credential.TenantID)
 		evidence.IssuedAt = service.now().UTC()
 		evidence.ExpiresAt = evidence.IssuedAt.Add(service.proofs.ttl)
 		proof, err = service.proofs.sign(evidence)
@@ -257,7 +257,7 @@ type controlProofClaims struct {
 	OperationID       string    `json:"operation_id"`
 	RequestDigest     string    `json:"request_digest"`
 	IdempotencyDigest string    `json:"idempotency_digest"`
-	WorkspaceDigest   string    `json:"workspace_digest"`
+	TenantDigest      string    `json:"tenant_digest"`
 	AlertStartedAt    time.Time `json:"alert_started_at"`
 	IssuedAt          time.Time `json:"issued_at"`
 	ExpiresAt         time.Time `json:"expires_at"`
@@ -314,7 +314,7 @@ func (signer *controlProofSigner) verify(token string) (controlProofClaims, erro
 func (claims controlProofClaims) validate(now time.Time) error {
 	if claims.Version != controlProofVersion || !alertFingerprintPattern.MatchString(claims.Fingerprint) || !controlStableKey.MatchString(claims.Owner) || !controlStableKey.MatchString(claims.Control) ||
 		!controlReferencePattern(claims.OperationID) || len(claims.AlertName) == 0 || len(claims.AlertName) > 128 || strings.IndexFunc(claims.AlertName, unicode.IsControl) >= 0 ||
-		len(claims.RequestDigest) != 64 || len(claims.IdempotencyDigest) != 64 || len(claims.WorkspaceDigest) != 64 || claims.AlertStartedAt.IsZero() || claims.IssuedAt.IsZero() || claims.ExpiresAt.IsZero() ||
+		len(claims.RequestDigest) != 64 || len(claims.IdempotencyDigest) != 64 || len(claims.TenantDigest) != 64 || claims.AlertStartedAt.IsZero() || claims.IssuedAt.IsZero() || claims.ExpiresAt.IsZero() ||
 		claims.ExpiresAt.Before(now) || claims.IssuedAt.After(now.Add(time.Minute)) || claims.ExpiresAt.Sub(claims.IssuedAt) > 7*24*time.Hour {
 		return errors.New("Monitoring control verification proof claims are invalid")
 	}
@@ -323,7 +323,7 @@ func (claims controlProofClaims) validate(now time.Time) error {
 
 func (claims controlProofClaims) matches(command RecoveryControlCommand) error {
 	if claims.Fingerprint != command.AlertFingerprint || claims.Owner != command.Request.Owner || claims.Control != command.Request.Control ||
-		claims.RequestDigest != digestJSON(command.Request) || claims.IdempotencyDigest != digestText(command.IdempotencyKey) || claims.WorkspaceDigest != digestText(command.Credential.WorkspaceID) {
+		claims.RequestDigest != digestJSON(command.Request) || claims.IdempotencyDigest != digestText(command.IdempotencyKey) || claims.TenantDigest != digestText(command.Credential.TenantID) {
 		return errors.New("Monitoring control verification proof does not match request")
 	}
 	return nil

@@ -48,7 +48,7 @@ func TestLiveAlertmanagerMaintenanceLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	principal := monitoring.OperatorPrincipal{WorkspaceID: "monitor-live-workspace", SubjectID: "monitor-live-operator"}
+	principal := monitoring.OperatorPrincipal{TenantID: "monitor-live-tenant", SubjectID: "monitor-live-operator"}
 	window, err := service.CreateMaintenance(t.Context(), monitoring.MaintenanceCreateCommand{
 		Scope:    monitoring.MaintenanceScope{Owner: "monitor-live", Service: "domainry-monitoring", AlertName: "DomainryMonitorMaintenanceAcceptance"},
 		StartsAt: now, EndsAt: now.Add(5 * time.Minute), Reason: "P3-MON-004 live acceptance", Principal: principal, IdempotencyKey: "monitor-live-maintenance-create",

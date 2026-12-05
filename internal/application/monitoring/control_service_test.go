@@ -60,7 +60,7 @@ func TestControlServiceKeepsRecoveryPendingWhenAlertBackendFailsAfterMutation(t 
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := service.Execute(t.Context(), RecoveryControlCommand{Request: request, Credential: ControlCredential{Authorization: "Bearer user-token", WorkspaceID: "workspace-1"}, IdempotencyKey: "control-1", AlertFingerprint: active.Fingerprint})
+	result, err := service.Execute(t.Context(), RecoveryControlCommand{Request: request, Credential: ControlCredential{Authorization: "Bearer user-token", TenantID: "tenant-1"}, IdempotencyKey: "control-1", AlertFingerprint: active.Fingerprint})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +91,7 @@ func TestControlServiceFailsOverallWhenSourceFailsOrQueueDoesNotConverge(t *test
 			if err != nil {
 				t.Fatal(err)
 			}
-			result, err := service.Execute(t.Context(), RecoveryControlCommand{Request: request, Credential: ControlCredential{Authorization: "Bearer user-token", WorkspaceID: "workspace-1"}, IdempotencyKey: "control-1", AlertFingerprint: active.Fingerprint})
+			result, err := service.Execute(t.Context(), RecoveryControlCommand{Request: request, Credential: ControlCredential{Authorization: "Bearer user-token", TenantID: "tenant-1"}, IdempotencyKey: "control-1", AlertFingerprint: active.Fingerprint})
 			if err != nil || result.Verification.Status != RecoveryControlFailed || result.Verification.Alert.State != AlertStateResolved {
 				t.Fatalf("result=%#v err=%v", result, err)
 			}
@@ -102,7 +102,7 @@ func TestControlServiceFailsOverallWhenSourceFailsOrQueueDoesNotConverge(t *test
 func TestControlServiceRequiresActiveAlertThenVerifiesResolvedReplay(t *testing.T) {
 	now := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
 	request := monitoringcontract.ControlRequest{ContractVersion: monitoringcontract.ControlContractVersion, Owner: "report", Control: "report.retry", ResourceType: "report", ResourceID: "sales", Reason: "Recover snapshot"}
-	credential := ControlCredential{Authorization: "Bearer user-token", WorkspaceID: "workspace-1"}
+	credential := ControlCredential{Authorization: "Bearer user-token", TenantID: "tenant-1"}
 	fingerprint := "0123456789abcdef"
 	active := AlertView{Fingerprint: fingerprint, Name: "DomainryReportSnapshotFailed", Owner: "report", State: AlertStateFiring, StartedAt: now.Add(-time.Minute)}
 	pending := monitoringcontract.ControlReceipt{
@@ -145,7 +145,7 @@ func TestControlServiceDoesNotExecuteWithoutActiveAlert(t *testing.T) {
 		t.Fatal(err)
 	}
 	request := monitoringcontract.ControlRequest{ContractVersion: monitoringcontract.ControlContractVersion, Owner: "report", Control: "report.retry", ResourceType: "report", ResourceID: "sales", Reason: "Recover snapshot"}
-	_, err = service.Execute(t.Context(), RecoveryControlCommand{Request: request, Credential: ControlCredential{Authorization: "Bearer user-token", WorkspaceID: "workspace-1"}, IdempotencyKey: "control-1", AlertFingerprint: "0123456789abcdef"})
+	_, err = service.Execute(t.Context(), RecoveryControlCommand{Request: request, Credential: ControlCredential{Authorization: "Bearer user-token", TenantID: "tenant-1"}, IdempotencyKey: "control-1", AlertFingerprint: "0123456789abcdef"})
 	if RecoveryControlErrorCodeOf(err) != RecoveryControlErrorAlertNotActive || target.calls != 0 {
 		t.Fatalf("err=%v calls=%d", err, target.calls)
 	}
@@ -160,13 +160,13 @@ func TestControlServiceDoesNotExecuteForFingerprintOwnedByAnotherOwner(t *testin
 		t.Fatal(err)
 	}
 	request := monitoringcontract.ControlRequest{ContractVersion: monitoringcontract.ControlContractVersion, Owner: "report", Control: "report.retry", ResourceType: "report", ResourceID: "sales", Reason: "Recover snapshot"}
-	_, err = service.Execute(t.Context(), RecoveryControlCommand{Request: request, Credential: ControlCredential{Authorization: "Bearer user-token", WorkspaceID: "workspace-1"}, IdempotencyKey: "control-1", AlertFingerprint: "0123456789abcdef"})
+	_, err = service.Execute(t.Context(), RecoveryControlCommand{Request: request, Credential: ControlCredential{Authorization: "Bearer user-token", TenantID: "tenant-1"}, IdempotencyKey: "control-1", AlertFingerprint: "0123456789abcdef"})
 	if RecoveryControlErrorCodeOf(err) != RecoveryControlErrorAlertNotActive || target.calls != 0 {
 		t.Fatalf("err=%v calls=%d", err, target.calls)
 	}
 }
 
-func TestControlServiceRejectsProofReplayAcrossWorkspaceOrRequest(t *testing.T) {
+func TestControlServiceRejectsProofReplayAcrossTenantOrRequest(t *testing.T) {
 	now := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
 	request := monitoringcontract.ControlRequest{ContractVersion: monitoringcontract.ControlContractVersion, Owner: "report", Control: "report.retry", ResourceType: "report", ResourceID: "sales", Reason: "Recover snapshot"}
 	receipt := monitoringcontract.ControlReceipt{
@@ -181,11 +181,11 @@ func TestControlServiceRejectsProofReplayAcrossWorkspaceOrRequest(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	first, err := service.Execute(t.Context(), RecoveryControlCommand{Request: request, Credential: ControlCredential{Authorization: "Bearer user-token", WorkspaceID: "workspace-1"}, IdempotencyKey: "control-1", AlertFingerprint: active.Fingerprint})
+	first, err := service.Execute(t.Context(), RecoveryControlCommand{Request: request, Credential: ControlCredential{Authorization: "Bearer user-token", TenantID: "tenant-1"}, IdempotencyKey: "control-1", AlertFingerprint: active.Fingerprint})
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = service.Execute(t.Context(), RecoveryControlCommand{Request: request, Credential: ControlCredential{Authorization: "Bearer user-token", WorkspaceID: "workspace-2"}, IdempotencyKey: "control-1", AlertFingerprint: active.Fingerprint, VerificationProof: first.VerificationProof})
+	_, err = service.Execute(t.Context(), RecoveryControlCommand{Request: request, Credential: ControlCredential{Authorization: "Bearer user-token", TenantID: "tenant-2"}, IdempotencyKey: "control-1", AlertFingerprint: active.Fingerprint, VerificationProof: first.VerificationProof})
 	if RecoveryControlErrorCodeOf(err) != RecoveryControlErrorInvalid || target.calls != 1 {
 		t.Fatalf("err=%v calls=%d", err, target.calls)
 	}
@@ -207,7 +207,7 @@ func TestControlServiceRejectsTamperedOrExpiredProof(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	command := RecoveryControlCommand{Request: request, Credential: ControlCredential{Authorization: "Bearer user-token", WorkspaceID: "workspace-1"}, IdempotencyKey: "control-1", AlertFingerprint: active.Fingerprint}
+	command := RecoveryControlCommand{Request: request, Credential: ControlCredential{Authorization: "Bearer user-token", TenantID: "tenant-1"}, IdempotencyKey: "control-1", AlertFingerprint: active.Fingerprint}
 	first, err := service.Execute(t.Context(), command)
 	if err != nil {
 		t.Fatal(err)

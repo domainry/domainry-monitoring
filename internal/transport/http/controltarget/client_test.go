@@ -16,7 +16,7 @@ func TestExecuteForwardsOnlyBoundedIdentityHeadersAndValidatesReceipt(t *testing
 	now := time.Now().UTC()
 	command := monitoringcontract.ControlRequest{ContractVersion: monitoringcontract.ControlContractVersion, Owner: "report", Control: "report.retry", ResourceType: "report", ResourceID: "sales", Reason: "Recover snapshot"}
 	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
-		if request.URL.Path != controlPath || request.Method != http.MethodPost || request.Header.Get("Authorization") != "Bearer user-token" || request.Header.Get("X-Workspace-ID") != "workspace-1" || request.Header.Get("Idempotency-Key") != "control-1" {
+		if request.URL.Path != controlPath || request.Method != http.MethodPost || request.Header.Get("Authorization") != "Bearer user-token" || request.Header.Get("X-Tenant-ID") != "tenant-1" || request.Header.Get("Idempotency-Key") != "control-1" {
 			t.Fatalf("request=%s %s headers=%v", request.Method, request.URL.Path, request.Header)
 		}
 		var received monitoringcontract.ControlRequest
@@ -34,7 +34,7 @@ func TestExecuteForwardsOnlyBoundedIdentityHeadersAndValidatesReceipt(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	receipt, err := client.Execute(t.Context(), command, monitoringapplication.ControlCredential{Authorization: "Bearer user-token", WorkspaceID: "workspace-1"}, "control-1")
+	receipt, err := client.Execute(t.Context(), command, monitoringapplication.ControlCredential{Authorization: "Bearer user-token", TenantID: "tenant-1"}, "control-1")
 	if err != nil || receipt.OperationID != "operation-1" {
 		t.Fatalf("receipt=%#v err=%v", receipt, err)
 	}
@@ -51,7 +51,7 @@ func TestExecuteDoesNotLeakTargetErrorBody(t *testing.T) {
 		t.Fatal(err)
 	}
 	command := monitoringcontract.ControlRequest{ContractVersion: monitoringcontract.ControlContractVersion, Owner: "report", Control: "report.retry", ResourceType: "report", ResourceID: "sales", Reason: "Recover snapshot"}
-	_, err = client.Execute(t.Context(), command, monitoringapplication.ControlCredential{Authorization: "Bearer user-token", WorkspaceID: "workspace-1"}, "control-1")
+	_, err = client.Execute(t.Context(), command, monitoringapplication.ControlCredential{Authorization: "Bearer user-token", TenantID: "tenant-1"}, "control-1")
 	if err == nil || strings.Contains(err.Error(), "secret-target-body") {
 		t.Fatalf("err=%v", err)
 	}

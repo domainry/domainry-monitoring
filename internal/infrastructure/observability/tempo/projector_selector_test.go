@@ -233,7 +233,7 @@ func TestTraceDetailSelectorProjectsAuditEventWithoutAuditContent(t *testing.T) 
 				{Key: "domainry.span.kind", Value: anyValue{StringValue: "audit"}},
 				{Key: "domainry.execution_id", Value: anyValue{StringValue: "audevt_0123456789abcdef0123456789abcdef"}},
 				{Key: "domainry.content.reference", Value: anyValue{StringValue: "event:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
-				{Key: "workspace_id", Value: anyValue{StringValue: "workspace-secret"}},
+				{Key: "tenant_id", Value: anyValue{StringValue: "tenant-secret"}},
 				{Key: "actor_id", Value: anyValue{StringValue: "actor-secret"}},
 				{Key: "record_id", Value: anyValue{StringValue: "record-secret"}},
 				{Key: "summary", Value: anyValue{StringValue: "summary-secret"}},
@@ -245,7 +245,7 @@ func TestTraceDetailSelectorProjectsAuditEventWithoutAuditContent(t *testing.T) 
 			if selector == nil || selector.Owner != "audit" || selector.OwnerExecutionID != "audevt_0123456789abcdef0123456789abcdef" || selector.ContentReference != "event:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" || selector.OperationKey != operation || selector.SpanKind != "audit" || selector.Attempt != nil || selector.Step != nil {
 				t.Fatalf("selector=%+v", selector)
 			}
-			for _, forbidden := range []string{"workspace_id", "actor_id", "record_id", "summary", "metadata_json", "before_json", "after_json"} {
+			for _, forbidden := range []string{"tenant_id", "actor_id", "record_id", "summary", "metadata_json", "before_json", "after_json"} {
 				if _, projected := attributes[forbidden]; projected {
 					t.Fatalf("Audit private field %q projected into trace attributes: %v", forbidden, attributes)
 				}
@@ -265,7 +265,7 @@ func TestTraceDetailSelectorProjectsLifecycleCleanupWithoutGovernanceContent(t *
 				{Key: "domainry.span.kind", Value: anyValue{StringValue: "lifecycle"}},
 				{Key: "domainry.execution_id", Value: anyValue{StringValue: "cleanup_0123456789abcdef0123456789abcdef"}},
 				{Key: "domainry.content.reference", Value: anyValue{StringValue: "cleanup:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
-				{Key: "workspace_id", Value: anyValue{StringValue: "workspace-secret"}},
+				{Key: "tenant_id", Value: anyValue{StringValue: "tenant-secret"}},
 				{Key: "requested_by", Value: anyValue{StringValue: "actor-secret"}},
 				{Key: "owner_org_id", Value: anyValue{StringValue: "org-secret"}},
 				{Key: "policy_key", Value: anyValue{StringValue: "policy-secret"}},
@@ -290,7 +290,7 @@ func TestTraceDetailSelectorProjectsLifecycleCleanupWithoutGovernanceContent(t *
 			} else if selector.Attempt != nil {
 				t.Fatalf("enqueue selector=%+v", selector)
 			}
-			for _, forbidden := range []string{"workspace_id", "requested_by", "owner_org_id", "policy_key", "reason", "checkpoint_value", "last_error", "trace_context", "lease_owner"} {
+			for _, forbidden := range []string{"tenant_id", "requested_by", "owner_org_id", "policy_key", "reason", "checkpoint_value", "last_error", "trace_context", "lease_owner"} {
 				if _, projected := attributes[forbidden]; projected {
 					t.Fatalf("Lifecycle private field %q projected into trace attributes: %v", forbidden, attributes)
 				}
@@ -344,14 +344,14 @@ func TestTraceDetailSelectorProjectsPlaneDeliveryWithoutManifestOrArtifactIdenti
 		{Key: "artifact_path", Value: anyValue{StringValue: "/private/releases/private-artifact.tar.gz"}},
 		{Key: "artifact_sha256", Value: anyValue{StringValue: "artifact-secret"}},
 		{Key: "manifest_json", Value: anyValue{StringValue: `{"credential":"manifest-secret"}`}},
-		{Key: "workspace_id", Value: anyValue{StringValue: "workspace-secret"}},
+		{Key: "tenant_id", Value: anyValue{StringValue: "tenant-secret"}},
 		{Key: "access_token", Value: anyValue{StringValue: "token-secret"}},
 	})
 	selector := traceDetailSelector(attributes)
 	if selector == nil || selector.Owner != "plane" || selector.OwnerExecutionID != "planedelivery_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" || selector.ContentReference != "delivery_manifest:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" || selector.OperationKey != "plane.application_delivery.resolve" || selector.SpanKind != "plane" || selector.Attempt != nil || selector.Step != nil {
 		t.Fatalf("selector=%+v", selector)
 	}
-	for _, forbidden := range []string{"go_modules", "artifact_filename", "artifact_path", "artifact_sha256", "manifest_json", "workspace_id", "access_token"} {
+	for _, forbidden := range []string{"go_modules", "artifact_filename", "artifact_path", "artifact_sha256", "manifest_json", "tenant_id", "access_token"} {
 		if _, projected := attributes[forbidden]; projected {
 			t.Fatalf("Plane private field %q projected into trace attributes: %v", forbidden, attributes)
 		}
@@ -367,7 +367,7 @@ func TestTraceDetailSelectorProjectsDeliveryCommandWithoutCustomerOrIdempotencyC
 		{Key: "domainry.span.kind", Value: anyValue{StringValue: "delivery"}},
 		{Key: "domainry.execution_id", Value: anyValue{StringValue: "op_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
 		{Key: "domainry.content.reference", Value: anyValue{StringValue: "delivery_operation:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}},
-		{Key: "workspace_id", Value: anyValue{StringValue: "workspace-secret"}},
+		{Key: "tenant_id", Value: anyValue{StringValue: "tenant-secret"}},
 		{Key: "resource_id", Value: anyValue{StringValue: "product-secret"}},
 		{Key: "client_id", Value: anyValue{StringValue: "idempotency-secret"}},
 		{Key: "request_fingerprint", Value: anyValue{StringValue: "fingerprint-secret"}},
@@ -379,7 +379,7 @@ func TestTraceDetailSelectorProjectsDeliveryCommandWithoutCustomerOrIdempotencyC
 	if selector == nil || selector.Owner != "delivery" || selector.OwnerExecutionID != "op_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" || selector.ContentReference != "delivery_operation:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" || selector.OperationKey != "delivery.command.execute" || selector.SpanKind != "delivery" || selector.Attempt != nil || selector.Step != nil {
 		t.Fatalf("selector=%+v", selector)
 	}
-	for _, forbidden := range []string{"workspace_id", "resource_id", "client_id", "request_fingerprint", "requested_by", "request_payload", "result_json"} {
+	for _, forbidden := range []string{"tenant_id", "resource_id", "client_id", "request_fingerprint", "requested_by", "request_payload", "result_json"} {
 		if _, projected := attributes[forbidden]; projected {
 			t.Fatalf("Delivery private field %q projected into trace attributes: %v", forbidden, attributes)
 		}
@@ -396,7 +396,7 @@ func TestTraceDetailSelectorProjectsRuntimePublicationWithoutMessageOrDestinatio
 		{Key: "domainry.execution_id", Value: anyValue{StringValue: "rtpub_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
 		{Key: "domainry.content.reference", Value: anyValue{StringValue: "runtime_publication:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}},
 		{Key: "domainry.attempt", Value: anyValue{IntValue: []byte("3")}},
-		{Key: "workspace_id", Value: anyValue{StringValue: "workspace-secret"}},
+		{Key: "tenant_id", Value: anyValue{StringValue: "tenant-secret"}},
 		{Key: "message_id", Value: anyValue{StringValue: "message-secret"}},
 		{Key: "connector_key", Value: anyValue{StringValue: "connector-secret"}},
 		{Key: "connection_key", Value: anyValue{StringValue: "connection-secret"}},
@@ -410,7 +410,7 @@ func TestTraceDetailSelectorProjectsRuntimePublicationWithoutMessageOrDestinatio
 	if selector == nil || selector.Owner != "runtime" || selector.OwnerExecutionID != "rtpub_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" || selector.ContentReference != "runtime_publication:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" || selector.OperationKey != "runtime.publication.execute" || selector.SpanKind != "runtime" || selector.Attempt == nil || *selector.Attempt != 3 || selector.Step != nil {
 		t.Fatalf("selector=%+v", selector)
 	}
-	for _, forbidden := range []string{"workspace_id", "message_id", "connector_key", "connection_key", "operation", "payload_json", "dedup_key", "response_ref", "lease_owner"} {
+	for _, forbidden := range []string{"tenant_id", "message_id", "connector_key", "connection_key", "operation", "payload_json", "dedup_key", "response_ref", "lease_owner"} {
 		if _, projected := attributes[forbidden]; projected {
 			t.Fatalf("Runtime private field %q projected into trace attributes: %v", forbidden, attributes)
 		}
@@ -426,7 +426,7 @@ func TestTraceDetailSelectorProjectsIMMessageWithoutConversationContent(t *testi
 		{Key: "domainry.span.kind", Value: anyValue{StringValue: "im"}},
 		{Key: "domainry.execution_id", Value: anyValue{StringValue: "immsg_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
 		{Key: "domainry.content.reference", Value: anyValue{StringValue: "im_message:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}},
-		{Key: "workspace_id", Value: anyValue{StringValue: "workspace-secret"}},
+		{Key: "tenant_id", Value: anyValue{StringValue: "tenant-secret"}},
 		{Key: "subject_id", Value: anyValue{StringValue: "subject-secret"}},
 		{Key: "thread_id", Value: anyValue{StringValue: "thread-secret"}},
 		{Key: "client_message_id", Value: anyValue{StringValue: "idempotency-secret"}},
@@ -440,7 +440,7 @@ func TestTraceDetailSelectorProjectsIMMessageWithoutConversationContent(t *testi
 	if selector == nil || selector.Owner != "im" || selector.OwnerExecutionID != "immsg_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" || selector.ContentReference != "im_message:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" || selector.OperationKey != "im.message.append" || selector.SpanKind != "im" || selector.Attempt != nil || selector.Step != nil {
 		t.Fatalf("selector=%+v", selector)
 	}
-	for _, forbidden := range []string{"workspace_id", "subject_id", "thread_id", "client_message_id", "body_text", "payload_json", "content_type", "tag", "file_id"} {
+	for _, forbidden := range []string{"tenant_id", "subject_id", "thread_id", "client_message_id", "body_text", "payload_json", "content_type", "tag", "file_id"} {
 		if _, projected := attributes[forbidden]; projected {
 			t.Fatalf("IM private field %q projected into trace attributes: %v", forbidden, attributes)
 		}

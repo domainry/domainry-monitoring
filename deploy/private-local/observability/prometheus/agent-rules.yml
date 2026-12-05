@@ -2,24 +2,24 @@ groups:
   - name: domainry-agent-capacity
     interval: 15s
     rules:
-      - alert: DomainryAgentWorkspaceQueueWarning
-        expr: domainry_owner_capacity_utilization_ratio{owner="agent",key="workspace_queue"} >= 0.80
+      - alert: DomainryAgentTenantQueueWarning
+        expr: domainry_owner_capacity_utilization_ratio{owner="agent",key="tenant_queue"} >= 0.80
         for: 5m
         labels: {severity: warning, owner: agent}
         annotations:
-          summary: Agent workspace queue is above 80% of its admission limit
-          description: The hottest workspace queue is approaching the exact limit enforced by Agent admission control.
-          runbook_url: docs/runbooks/agent-capacity.md#workspace-admission
-          dashboard_url: /monitor/capacity?owner=agent&key=workspace_queue
-      - alert: DomainryAgentWorkspaceQueueCritical
-        expr: domainry_owner_capacity_utilization_ratio{owner="agent",key="workspace_queue"} >= 0.95
+          summary: Agent tenant queue is above 80% of its admission limit
+          description: The hottest tenant queue is approaching the exact limit enforced by Agent admission control.
+          runbook_url: docs/runbooks/agent-capacity.md#tenant-admission
+          dashboard_url: /monitor/capacity?owner=agent&key=tenant_queue
+      - alert: DomainryAgentTenantQueueCritical
+        expr: domainry_owner_capacity_utilization_ratio{owner="agent",key="tenant_queue"} >= 0.95
         for: 2m
         labels: {severity: critical, owner: agent}
         annotations:
-          summary: Agent workspace queue is nearly full
-          description: The hottest workspace has less than 5% queue headroom and new conversations may be rejected.
-          runbook_url: docs/runbooks/agent-capacity.md#workspace-admission
-          dashboard_url: /monitor/capacity?owner=agent&key=workspace_queue
+          summary: Agent tenant queue is nearly full
+          description: The hottest tenant has less than 5% queue headroom and new conversations may be rejected.
+          runbook_url: docs/runbooks/agent-capacity.md#tenant-admission
+          dashboard_url: /monitor/capacity?owner=agent&key=tenant_queue
       - alert: DomainryAgentWorkerSlotsExhausted
         expr: |
           domainry_owner_capacity_current{owner="agent",key="worker_slots"}

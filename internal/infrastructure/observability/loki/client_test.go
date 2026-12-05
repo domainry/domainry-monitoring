@@ -77,7 +77,7 @@ func TestTraceLogsProjectsOnlyStableSafeLabels(t *testing.T) {
 				map[string]any{"stream": map[string]string{
 					"service_name": "domainry-monitoring-server", "deployment_environment": "local", "level": "error",
 					"trace_id": "4bf92f3577b34da6a3ce929d0e0e4736", "span_id": "00f067aa0ba902b7",
-					"workspace_id": "workspace-private", "authorization": "Bearer must-not-escape", "payload": "private",
+					"tenant_id": "tenant-private", "authorization": "Bearer must-not-escape", "payload": "private",
 				}, "values": [][]string{{"1795946400000000000", `{"msg":"failed"}`}}},
 			}},
 		})
@@ -95,7 +95,7 @@ func TestTraceLogsProjectsOnlyStableSafeLabels(t *testing.T) {
 	if len(logs) != 1 || logs[0].Service != "domainry-monitoring-server" || logs[0].Labels["service_name"] != "domainry-monitoring-server" {
 		t.Fatalf("logs=%#v", logs)
 	}
-	for _, forbidden := range []string{"trace_id", "span_id", "workspace_id", "authorization", "payload"} {
+	for _, forbidden := range []string{"trace_id", "span_id", "tenant_id", "authorization", "payload"} {
 		if _, exists := logs[0].Labels[forbidden]; exists {
 			t.Fatalf("unsafe or high-cardinality label %q escaped: %#v", forbidden, logs[0].Labels)
 		}

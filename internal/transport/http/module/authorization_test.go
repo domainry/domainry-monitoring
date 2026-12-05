@@ -46,7 +46,7 @@ func TestSnapshotFailsClosedForUnusablePolicyState(t *testing.T) {
 		mutate func(*identitysdk.Principal)
 	}{
 		{name: "expired bundle", mutate: func(value *identitysdk.Principal) { value.AccessBundle.ExpiresAt = now }},
-		{name: "workspace mismatch", mutate: func(value *identitysdk.Principal) { value.AccessBundle.Subject.WorkspaceID = "other-workspace" }},
+		{name: "tenant mismatch", mutate: func(value *identitysdk.Principal) { value.AccessBundle.Subject.TenantID = "other-tenant" }},
 		{name: "subject mismatch", mutate: func(value *identitysdk.Principal) { value.AccessBundle.Subject.SubjectID = "other-user" }},
 		{name: "matching deny cannot be evaluated", mutate: func(value *identitysdk.Principal) {
 			value.AccessBundle.DataPolicies = append(value.AccessBundle.DataPolicies, identitysdk.DataPolicy{
@@ -76,7 +76,7 @@ func TestSnapshotFailsClosedForUnusablePolicyState(t *testing.T) {
 func metricsPrincipal(now time.Time, functionPermission, dataPermission string, scope identitysdk.DataScope) identitysdk.Principal {
 	bundle := identitysdk.AccessBundle{
 		ContractVersion: identitysdk.CurrentPolicyBundleVersion, AuthorizationRevision: "monitoring-test-authorization",
-		ExpiresAt: now.Add(time.Hour), Subject: identitysdk.Subject{WorkspaceID: "workspace", SubjectID: "user", OrgID: "org", OrgScopeIDs: []string{"org", "child"}, SupportOrgScopeIDs: []string{"support"}},
+		ExpiresAt: now.Add(time.Hour), Subject: identitysdk.Subject{TenantID: "tenant", SubjectID: "user", OrgID: "org", OrgScopeIDs: []string{"org", "child"}, SupportOrgScopeIDs: []string{"support"}},
 	}
 	if resource, action, ok := permissionParts(functionPermission); ok {
 		bundle.FunctionGrants = append(bundle.FunctionGrants, identitysdk.FunctionGrant{Resource: identitysdk.ResourceType(resource), Action: identitysdk.Action(action), Effect: identitysdk.EffectAllow})
@@ -91,7 +91,7 @@ func metricsPrincipal(now time.Time, functionPermission, dataPermission string, 
 		}
 		bundle.DataPolicies = append(bundle.DataPolicies, policy)
 	}
-	return identitysdk.Principal{ContractVersion: identitysdk.PrincipalContextContractVersion, Known: true, WorkspaceID: "workspace", UserID: "user", AccessBundle: &bundle}
+	return identitysdk.Principal{ContractVersion: identitysdk.PrincipalContextContractVersion, Known: true, TenantID: "tenant", UserID: "user", AccessBundle: &bundle}
 }
 
 func permissionParts(permission string) (string, string, bool) {

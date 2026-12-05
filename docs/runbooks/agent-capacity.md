@@ -1,12 +1,12 @@
 # Agent capacity and completion
 
-## Workspace admission
+## Tenant admission
 
-The reported value is the hottest workspace bucket, and the limit is the same
-per-workspace limit used by Agent admission control. Compare queue depth, oldest
+The reported value is the hottest tenant bucket, and the limit is the same
+per-tenant limit used by Agent admission control. Compare queue depth, oldest
 age, arrival rate, completion rate, and worker headroom. Do not sum independent
-workspace limits into a fictitious global capacity. If one workspace is hot but
-workers have headroom, inspect that workspace's workload shape; if workers are
+tenant limits into a fictitious global capacity. If one tenant is hot but
+workers have headroom, inspect that tenant's workload shape; if workers are
 also full, resolve worker or downstream pressure first.
 
 ## Worker slots
