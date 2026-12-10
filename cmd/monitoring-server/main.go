@@ -7,7 +7,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -29,9 +28,9 @@ import (
 	"github.com/domainry/domainry-monitoring/internal/infrastructure/observability/prometheus"
 	"github.com/domainry/domainry-monitoring/internal/infrastructure/observability/selfmetrics"
 	"github.com/domainry/domainry-monitoring/internal/infrastructure/observability/tempo"
-	"github.com/domainry/domainry-monitoring/internal/infrastructure/persistence/operatorstate"
+	"github.com/domainry/domainry-monitoring/internal/infrastructure/persistence/database/operatorstate"
+	monitoringsqlite "github.com/domainry/domainry-monitoring/internal/infrastructure/persistence/sqlite"
 	"github.com/domainry/domainry-monitoring/internal/transport/http/controltarget"
-	_ "modernc.org/sqlite"
 )
 
 func main() {
@@ -261,31 +260,14 @@ func openQueryService(metrics *selfmetrics.Collector) (*monitoringapplication.Qu
 }
 
 func openOperatorServices(ctx context.Context, alerts monitoringapplication.AlertReader, silences monitoringapplication.MaintenanceSilencer, traces monitoringapplication.TraceReader) (*monitoringapplication.OperatorService, *monitoringapplication.TraceCurationService, *sql.DB, error) {
-	databasePath := strings.TrimSpace(os.Getenv("MONITOR_DATABASE_PATH"))
-	if databasePath == "" || !filepath.IsAbs(databasePath) {
-		return nil, nil, nil, errors.New("MONITOR_DATABASE_PATH must be an absolute path in authenticated mode")
-	}
-	parent := filepath.Dir(databasePath)
-	if info, err := os.Stat(parent); err != nil || !info.IsDir() {
-		return nil, nil, nil, errors.New("MONITOR_DATABASE_PATH parent directory is unavailable")
-	}
-	dsn := (&url.URL{Scheme: "file", Path: databasePath}).String() + "?_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)&_pragma=journal_mode(WAL)"
-	database, err := sql.Open("sqlite", dsn)
+	resources, err := monitoringsqlite.Open(ctx, os.Getenv("MONITOR_DATABASE_PATH"))
 	if err != nil {
-		return nil, nil, nil, errors.New("open Monitor operator state database")
+		return nil, nil, nil, err
 	}
-	database.SetMaxOpenConns(1)
-	database.SetMaxIdleConns(1)
 	closeOnFailure := func(failure error) (*monitoringapplication.OperatorService, *monitoringapplication.TraceCurationService, *sql.DB, error) {
-		return nil, nil, nil, errors.Join(failure, database.Close())
+		return nil, nil, nil, errors.Join(failure, resources.Database.Close())
 	}
-	if err = database.PingContext(ctx); err != nil {
-		return closeOnFailure(errors.New("connect Monitor operator state database"))
-	}
-	if err = os.Chmod(databasePath, 0o600); err != nil {
-		return closeOnFailure(errors.New("secure Monitor operator state database"))
-	}
-	repository, err := operatorstate.New(database)
+	repository, err := operatorstate.New(resources.Database, resources.Renderer)
 	if err != nil {
 		return closeOnFailure(err)
 	}
@@ -300,7 +282,7 @@ func openOperatorServices(ctx context.Context, alerts monitoringapplication.Aler
 	if err != nil {
 		return closeOnFailure(err)
 	}
-	return service, curation, database, nil
+	return service, curation, resources.Database, nil
 }
 
 func openControlService(alerts monitoringapplication.AlertReader) (*monitoringapplication.ControlService, error) {

@@ -83,7 +83,9 @@ as resolved.
 Authenticated startup also requires one absolute `MONITOR_DATABASE_PATH`.
 Monitor uses that single SQLite file only for tenant-scoped incident
 acknowledgements, append-only operator notes, maintenance windows, and their
-idempotency receipts. It does not copy Prometheus samples, Tempo spans, Loki
+idempotency receipts. Monitor owns the schema and applies it through one
+`_schema_migrations` ledger before serving authenticated operator routes. It
+does not copy Prometheus samples, Tempo spans, Loki
 entries, Alertmanager alert state, or Owner business state. Alert management
 mutations require the exact `monitoring.alert.manage` permission and a caller
 `Idempotency-Key`; maintenance windows create exact non-regex Alertmanager

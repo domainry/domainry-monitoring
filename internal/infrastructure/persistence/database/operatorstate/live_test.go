@@ -13,7 +13,8 @@ import (
 
 	monitoring "github.com/domainry/domainry-monitoring/internal/application/monitoring"
 	"github.com/domainry/domainry-monitoring/internal/infrastructure/observability/alertmanager"
-	"github.com/domainry/domainry-monitoring/internal/infrastructure/persistence/operatorstate"
+	"github.com/domainry/domainry-monitoring/internal/infrastructure/persistence/database/operatorstate"
+	monitoringsqlite "github.com/domainry/domainry-monitoring/internal/infrastructure/persistence/sqlite"
 	_ "modernc.org/sqlite"
 )
 
@@ -32,7 +33,7 @@ func TestLiveAlertmanagerMaintenanceLifecycle(t *testing.T) {
 	}
 	database.SetMaxOpenConns(1)
 	defer database.Close()
-	repository, err := operatorstate.New(database)
+	repository, err := operatorstate.New(database, monitoringsqlite.NewEngine().Renderer(""))
 	if err != nil {
 		t.Fatal(err)
 	}

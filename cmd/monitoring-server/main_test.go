@@ -80,6 +80,9 @@ func TestOpenOperatorServiceRequiresOneAbsoluteSQLitePath(t *testing.T) {
 	if err = database.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type='table' AND name LIKE '_monitor_%'`).Scan(&count); err != nil || count != 5 {
 		t.Fatalf("table count=%d err=%v", count, err)
 	}
+	if err = database.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type='table' AND name='_schema_migrations'`).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("migration ledger count=%d err=%v", count, err)
+	}
 	info, err := os.Stat(databasePath)
 	if err != nil {
 		t.Fatal(err)

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	monitoring "github.com/domainry/domainry-monitoring/internal/application/monitoring"
+	monitoringsqlite "github.com/domainry/domainry-monitoring/internal/infrastructure/persistence/sqlite"
 	_ "modernc.org/sqlite"
 )
 
@@ -20,7 +21,7 @@ func testStore(t *testing.T) (*Store, *sql.DB) {
 	}
 	database.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = database.Close() })
-	store, err := New(database)
+	store, err := New(database, monitoringsqlite.NewEngine().Renderer(""))
 	if err != nil {
 		t.Fatal(err)
 	}

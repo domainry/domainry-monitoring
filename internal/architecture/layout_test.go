@@ -154,18 +154,24 @@ func TestMonitoringPersistenceOwnsOnlyOperatorState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	allowedPersistenceDirectories := map[string]bool{"base": true, "database": true, "driver": true, "mysql": true, "postgres": true, "sqlite": true}
 	for _, entry := range persistenceEntries {
-		if !entry.IsDir() || entry.Name() != "operatorstate" {
-			t.Errorf("Monitoring persistence may contain only operatorstate; found %q", entry.Name())
+		if entry.IsDir() && !allowedPersistenceDirectories[entry.Name()] {
+			t.Errorf("Monitoring persistence contains an unreviewed boundary %q", entry.Name())
 		}
 	}
-	storeSource, err := os.ReadFile(filepath.Join(root, "internal", "infrastructure", "persistence", "operatorstate", "store.go"))
+	for _, required := range []string{"base", "database/operatorstate", "database/schema", "driver", "mysql", "postgres", "sqlite"} {
+		if info, statErr := os.Stat(filepath.Join(root, "internal", "infrastructure", "persistence", required)); statErr != nil || !info.IsDir() {
+			t.Errorf("Monitoring owned persistence boundary %q is missing", required)
+		}
+	}
+	schemaSource, err := os.ReadFile(filepath.Join(root, "internal", "infrastructure", "persistence", "database", "schema", "schema.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	source := string(storeSource)
+	source := string(schemaSource)
 	for _, required := range []string{"_monitor_incidents", "_monitor_incident_notes", "_monitor_maintenance_windows", "_monitor_trace_feedback", "_monitor_evaluation_cases"} {
-		if !strings.Contains(source, "CREATE TABLE IF NOT EXISTS "+required) {
+		if !strings.Contains(source, `= "`+required+`"`) {
 			t.Errorf("operator state schema is missing %s", required)
 		}
 	}
@@ -174,14 +180,29 @@ func TestMonitoringPersistenceOwnsOnlyOperatorState(t *testing.T) {
 			t.Errorf("operator state persistence must not copy telemetry or Owner business state: %s", forbidden)
 		}
 	}
+	for _, file := range []string{"store.go", "trace_curation.go"} {
+		storeSource, readErr := os.ReadFile(filepath.Join(root, "internal", "infrastructure", "persistence", "database", "operatorstate", file))
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		for _, rawSQL := range []string{"`SELECT ", "`INSERT ", "`UPDATE ", "`DELETE ", "`CREATE "} {
+			if strings.Contains(string(storeSource), rawSQL) {
+				t.Errorf("operator-state Store %s bypasses domainry-orm with %q", file, rawSQL)
+			}
+		}
+	}
 	content, err := os.ReadFile(filepath.Join(root, "go.mod"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	directORM := false
 	for _, line := range strings.Split(string(content), "\n") {
 		if strings.Contains(line, "github.com/domainry/domainry-orm") && !strings.Contains(line, "// indirect") {
-			t.Fatal("Monitoring must not directly depend on domainry-orm without source-owned durable state")
+			directORM = true
 		}
+	}
+	if !directORM {
+		t.Fatal("Monitoring source-owned operator state must directly depend on domainry-orm")
 	}
 	command := exec.Command("go", "list", "-f", `{{.ImportPath}} {{join .Imports " "}}`, "./...")
 	command.Dir = root
@@ -197,7 +218,9 @@ func TestMonitoringPersistenceOwnsOnlyOperatorState(t *testing.T) {
 		}
 		for _, imported := range fields[1:] {
 			if imported == "github.com/domainry/domainry-orm" || strings.HasPrefix(imported, "github.com/domainry/domainry-orm/") {
-				t.Fatalf("Monitoring production package %s directly imports persistence dependency %s", fields[0], imported)
+				if !strings.Contains(fields[0], "/internal/infrastructure/persistence") {
+					t.Fatalf("Monitoring package %s imports persistence dependency outside the owned persistence boundary: %s", fields[0], imported)
+				}
 			}
 		}
 	}
